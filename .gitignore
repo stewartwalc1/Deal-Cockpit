@@ -1,0 +1,13 @@
+node_modules
+dist
+*.local
+.DS_Store
+
+# Environment files - may contain secrets. Only .env.example is tracked.
+.env
+.env.*
+!.env.example
+
+# Probe output may contain client data - keep it out of git.
+probe-output.json
+intake-probe-output.json

@@ -1,0 +1,39 @@
+@import "tailwindcss";
+
+@theme {
+  --color-brand-50: #eef6ff;
+  --color-brand-100: #d9eaff;
+  --color-brand-500: #2f6fed;
+  --color-brand-600: #1f57d1;
+  --color-brand-700: #1a46a8;
+  --color-brand-900: #0f1f45;
+}
+
+/* Indeterminate progress bar for background runs (src/runs/RunsProvider.jsx). */
+@keyframes run-progress {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(300%); }
+}
+
+@media print {
+  .triage-report {
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+
+  .triage-report button {
+    display: none;
+  }
+
+  .triage-report .grid {
+    display: block;
+  }
+
+  .triage-report .grid > * + * {
+    margin-top: 1.5rem;
+  }
+
+  .triage-report pre {
+    overflow-wrap: anywhere;
+  }
+}
