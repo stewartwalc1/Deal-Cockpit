@@ -1,10 +1,10 @@
 // The Sign-Off levers: shore mix, throughput, span of control, cost per FTE
-// by shore, overhead and transition length. Every change recalculates
+// by shore (all-in, with a rate adjustment or range) and transition length. Every change recalculates
 // Sections A, B and C (see src/data/levers.js); the agent's quote stays
 // beside the adjusted figures for comparison.
 
 import { useRef, useState } from 'react';
-import { SHORES, SHORE_LABEL, computeLevers, defaultSettings, money, setShare } from '../data/levers.js';
+import { SHORES, SHORE_LABEL, computeLevers, defaultSettings, money, ratesAt, setShare } from '../data/levers.js';
 import { readRateCard } from '../data/rateCard.js';
 import { sizedTotal } from '../data/clientTemplates.js';
 
@@ -131,7 +131,11 @@ export default function LeverPanel({ base, settings, adjusted, sizing, rateCard,
       const card = await readRateCard(file);
       const rateSources = { ...(settings.rateSources ?? {}) };
       for (const s of Object.keys(card.rates)) rateSources[s] = card.sheet ? `${card.fileName} (${card.sheet})` : card.fileName;
-      onChange({ ...settings, rates: { ...settings.rates, ...card.rates }, rateSources }, { ...card, appliedAt: new Date().toISOString() });
+      // A card with low/high columns starts at the middle of each range.
+      const rateRanges = card.ranges ? { ...(settings.rateRanges ?? {}), ...card.ranges } : settings.rateRanges ?? null;
+      const ratePosition = card.ranges ? 50 : settings.ratePosition ?? 50;
+      const rates = card.ranges ? ratesAt(card.ranges, 50, { ...settings.rates, ...card.rates }) : { ...settings.rates, ...card.rates };
+      onChange({ ...settings, rates, rateSources, rateRanges, ratePosition }, { ...card, appliedAt: new Date().toISOString() });
       setUpload(null);
     } catch (err) {
       setUpload({ error: err.message });
@@ -304,22 +308,36 @@ export default function LeverPanel({ base, settings, adjusted, sizing, rateCard,
           {SHORES.map((s) => (
             <MoneyInput
               key={s}
-              label={`${SHORE_LABEL[s]} loaded cost / FTE / year`}
+              label={`${SHORE_LABEL[s]} all-in cost / FTE / year`}
               value={settings.rates[s]}
-              hint={settings.rateSources?.[s] ?? base.rateSource[s] ?? 'Editable default'}
+              hint={settings.rateSources?.[s] ?? (base.rateSource[s] ? `${base.rateSource[s]}${base.overhead ? ` + agent's ${base.overhead}% overhead` : ''}` : base.overhead ? `Editable default + agent's ${base.overhead}% overhead` : 'Editable default')}
               onChange={(v) =>
                 set({ rates: { ...settings.rates, [s]: v }, rateSources: { ...(settings.rateSources ?? {}), [s]: 'Team input' } })
               }
             />
           ))}
+          {settings.rateRanges && (
+            <Slider
+              label="Position in rate card range"
+              value={settings.ratePosition ?? 50}
+              min={0}
+              max={100}
+              step={5}
+              onChange={(v) => set({ ratePosition: v, rates: ratesAt(settings.rateRanges, v, settings.rates) })}
+              display={`${Math.round(settings.ratePosition ?? 50)}% (${(settings.ratePosition ?? 50) <= 10 ? 'low' : (settings.ratePosition ?? 50) >= 90 ? 'high' : 'mid'})`}
+              hint={`Low to high across the card's ranges: ${SHORES.filter((s) => settings.rateRanges[s])
+                .map((s) => `${SHORE_LABEL[s]} ${money(settings.rateRanges[s].low)}–${money(settings.rateRanges[s].high)}`)
+                .join(' · ')}`}
+            />
+          )}
           <Slider
-            label="GEP overhead"
-            value={settings.overhead}
-            min={0}
-            max={50}
-            onChange={(v) => set({ overhead: v })}
-            suffix="%"
-            hint="Management, facilities, tools and margin on labour."
+            label="Rate adjustment"
+            value={settings.rateAdjust ?? 0}
+            min={-30}
+            max={30}
+            onChange={(v) => set({ rateAdjust: v })}
+            display={`${(settings.rateAdjust ?? 0) > 0 ? '+' : ''}${Math.round(settings.rateAdjust ?? 0)}%`}
+            hint="Rates are all-in. Move within your negotiating range (e.g. -10% for a strategic discount)."
           />
         </fieldset>
 

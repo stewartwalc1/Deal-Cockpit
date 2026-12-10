@@ -2,6 +2,7 @@
 // volumes, and their own pricing, SLA and transition templates with GEP's
 // answers in the columns the client left blank.
 
+import { useState } from 'react';
 import { calcColumns, recalc, resize, sizedTotal } from '../data/clientTemplates.js';
 
 const card = 'rounded-xl border border-slate-200 bg-white p-5 shadow-sm';
@@ -240,10 +241,86 @@ export function ClientTemplateCard({ label, title, template: saved, source, onCh
         </table>
       </div>
       {template.columns.length > 0 && (
-        <button type="button" onClick={addRow} className="mt-3 text-xs font-medium text-brand-700 hover:underline print:hidden">
-          + Add row
-        </button>
+        <div className="mt-3 flex flex-wrap items-start gap-x-5 gap-y-2 print:hidden">
+          <button type="button" onClick={addRow} className="text-xs font-medium text-brand-700 hover:underline">
+            + Add row
+          </button>
+          <TotalSetup template={template} calc={[...calc.values()]} onChange={(t) => onChange(recalc(t))} />
+        </div>
       )}
     </section>
+  );
+}
+
+/**
+ * Choose which column is a calculated total (quantity x unit price), for
+ * headers the app does not recognise on its own, or to switch it off.
+ */
+function TotalSetup({ template, calc, onChange }) {
+  const [open, setOpen] = useState(false);
+  const cols = template.columns;
+  const first = calc[0];
+  const [pick, setPick] = useState({ col: first?.col ?? "", qty: first?.qty ?? "", unit: first?.unit ?? "" });
+  if (cols.length < 3) return null;
+  const ready = pick.col && pick.qty && pick.unit && new Set([pick.col, pick.qty, pick.unit]).size === 3;
+  const select = (key, label) => (
+    <label className="flex items-center gap-1">
+      <span className="sr-only">{label}</span>
+      <select
+        value={pick[key]}
+        onChange={(e) => setPick((p) => ({ ...p, [key]: e.target.value }))}
+        className="rounded border border-slate-300 bg-white px-1.5 py-1 text-xs"
+        aria-label={label}
+      >
+        <option value="">{label}</option>
+        {cols.map((c) => (
+          <option key={c} value={c}>
+            {c}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+  if (!open) {
+    return (
+      <button type="button" onClick={() => setOpen(true)} className="text-xs font-medium text-emerald-700 hover:underline">
+        {calc.length ? `Totals: ${calc.map((d) => d.col).join(", ")} calculated · change` : "Set up a calculated total"}
+      </button>
+    );
+  }
+  return (
+    <div className="flex flex-wrap items-center gap-1.5 rounded-md bg-emerald-50 px-2 py-1.5 text-xs text-emerald-900">
+      {select("col", "Total column")}
+      <span>=</span>
+      {select("qty", "Quantity column")}
+      <span>×</span>
+      {select("unit", "Price column")}
+      <button
+        type="button"
+        disabled={!ready}
+        onClick={() => {
+          onChange({ ...template, calcOverride: [{ col: pick.col, qty: pick.qty, unit: pick.unit }] });
+          setOpen(false);
+        }}
+        className="rounded bg-emerald-600 px-2 py-1 font-semibold text-white disabled:opacity-40"
+      >
+        Apply
+      </button>
+      {calc.length > 0 && (
+        <button
+          type="button"
+          onClick={() => {
+            onChange({ ...template, calcOverride: [] });
+            setOpen(false);
+          }}
+          className="rounded px-2 py-1 font-semibold text-emerald-800 hover:bg-emerald-100"
+        >
+          Turn off
+        </button>
+      )}
+      <button type="button" onClick={() => setOpen(false)} className="px-1 text-emerald-700 hover:underline">
+        Cancel
+      </button>
+    </div>
   );
 }

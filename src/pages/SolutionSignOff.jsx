@@ -24,7 +24,7 @@ import { buildClientTemplates } from '../data/clientTemplates.js';
 import { ClientTemplateCard, VolumeSizingCard } from '../components/ClientTemplates.jsx';
 import { downloadPricingWorkbook } from '../data/pricingWorkbook.js';
 import LeverPanel from '../components/LeverPanel.jsx';
-import { applyLevers, buildLeverBase, defaultSettings } from '../data/levers.js';
+import { applyLevers, buildLeverBase, defaultSettings, normalizeSettings } from '../data/levers.js';
 
 const cardClass = 'rounded-xl border border-slate-200 bg-white p-6 shadow-sm';
 const TIER_COLORS = ['bg-brand-700', 'bg-brand-500', 'bg-sky-400', 'bg-sky-300', 'bg-slate-400'];
@@ -455,7 +455,7 @@ export default function SolutionSignOff() {
 
   // --- Commercial levers: recalculate A, B and C from the agent's quote.
   const leverBase = useMemo(() => buildLeverBase(output), [output]);
-  const leverSettings = view.levers?.settings ?? (leverBase ? defaultSettings(leverBase) : null);
+  const leverSettings = leverBase ? normalizeSettings(leverBase, view.levers?.settings ?? defaultSettings(leverBase)) : null;
   const changeLevers = (settings, rateCard) => {
     touched.current = true;
     setView((v) => {

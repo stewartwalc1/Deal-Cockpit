@@ -2,12 +2,16 @@
 //
 // The Sign-Off agent quotes one answer. The levers let the team refine it:
 // shore mix, throughput (automation, coverage and client volumes), span of
-// control, cost per FTE by shore, GEP overhead and the transition length.
+// control, all-in cost per FTE by shore (with a rate adjustment or a position
+// in the rate card's range) and the transition length.
 // Sections A (staffing), B (timeline) and C (commercials) are recalculated
 // from them, using the agent's own ROI method (roi_model.method):
 //
 //   steady-state FTE = delivery FTE x (1 - automation %) + leadership FTE
-//   GEP run-rate     = sum(FTE x loaded cost per FTE by shore) x (1 + overhead %) + technology
+//   GEP run-rate     = sum(FTE x all-in cost per FTE by shore) x (1 + rate adjustment %) + technology
+//
+// GEP rate cards are all-in, so there is no separate overhead: the agent's
+// overhead % is folded into its starting rates, which keeps its quote exact.
 //   18-month takeout = monthly savings x (18 - transition months) - transition cost
 //
 // Every lever starts at the agent's figure, so an untouched panel reproduces
@@ -118,6 +122,32 @@ export function buildLeverBase(output) {
   };
 }
 
+/** The agent's rates with its overhead folded in: all-in cost per FTE. */
+export const allInRates = (base) =>
+  Object.fromEntries(SHORES.map((s) => [s, Math.round(base.rates[s] * (1 + (base.overhead || 0) / 100))]));
+
+/** Settings saved before rates were all-in (they had a separate overhead). */
+export function normalizeSettings(base, s) {
+  if (!s || s.allIn) return s;
+  const o = s.overhead !== undefined ? Number(s.overhead) || 0 : base.overhead || 0;
+  const { overhead: _o, ...rest } = s;
+  return {
+    ...rest,
+    rates: Object.fromEntries(SHORES.map((sh) => [sh, Math.round((Number(s.rates?.[sh]) || 0) * (1 + o / 100))])),
+    rateAdjust: 0,
+    allIn: true,
+  };
+}
+
+/** Rates at a position (0 = low, 100 = high) in the rate card's ranges. */
+export function ratesAt(ranges, position, rates) {
+  const out = { ...rates };
+  for (const [s, r] of Object.entries(ranges ?? {})) {
+    if (r && Number.isFinite(r.low) && Number.isFinite(r.high)) out[s] = Math.round(r.low + ((r.high - r.low) * position) / 100);
+  }
+  return out;
+}
+
 /** Lever settings that reproduce the agent's quote. */
 export function defaultSettings(base) {
   const total = base.deliveryTotal || 1;
@@ -126,8 +156,9 @@ export function defaultSettings(base) {
     automation: base.automation,
     coverage: 0,
     span: base.span,
-    rates: { ...base.rates },
-    overhead: base.overhead,
+    rates: allInRates(base),
+    rateAdjust: 0,
+    allIn: true,
     currentRunRate: base.currentRunRate,
     transitionMonths: base.transitionMonths ?? 4,
     sizing: 'agent',
@@ -186,7 +217,7 @@ export function computeLevers(base, s, sizing) {
 
   const steadyFte = round1(SHORES.reduce((n, sh) => n + byShore[sh].fte, 0));
   const labor = SHORES.reduce((n, sh) => n + byShore[sh].fte * byShore[sh].rate, 0);
-  const runRate = labor * (1 + (Number(s.overhead) || 0) / 100) + base.technology;
+  const runRate = labor * (1 + (Number(s.rateAdjust) || 0) / 100) + base.technology;
   const current = s.currentRunRate ? Number(s.currentRunRate) : null;
   const savings = current !== null ? current - runRate : null;
   const savingsPct = current ? (savings / current) * 100 : null;
@@ -224,7 +255,7 @@ export function isAdjusted(base, s) {
     same(d.automation, s.automation) &&
     same(d.coverage, s.coverage) &&
     same(d.span, s.span) &&
-    same(d.overhead, s.overhead) &&
+    same(d.rateAdjust, s.rateAdjust) &&
     same(d.currentRunRate, s.currentRunRate) &&
     same(d.transitionMonths, s.transitionMonths) &&
     d.sizing === s.sizing
@@ -303,7 +334,11 @@ export function adjustedRoi(base, s, r) {
     coverage_uplift_pct: Number(s.coverage) || 0,
     steady_state_fte: r.steadyFte,
     labor_cost_annual: Math.round(r.labor),
-    gep_overhead_pct: Number(s.overhead) || 0,
+    // Rates are all-in (GEP rate cards include overhead); the adjustment is the team's range move.
+    gep_overhead_pct: null,
+    rates_all_in: true,
+    rate_adjustment_pct: Number(s.rateAdjust) || 0,
+    rate_range_position_pct: s.rateRanges ? Number(s.ratePosition ?? 50) : null,
     gep_run_rate_annual: Math.round(r.runRate),
     annual_savings: r.savings === null ? null : Math.round(r.savings),
     savings_pct: r.savingsPct === null ? null : round1(r.savingsPct),
@@ -315,6 +350,8 @@ export function adjustedRoi(base, s, r) {
     rate_card: SHORES.map((sh) => ({
       tier: SHORE_LABEL[sh],
       loaded_annual_cost_per_fte: Number(s.rates[sh]) || 0,
+      all_in: true,
+      ...(s.rateRanges?.[sh] ? { range_low: s.rateRanges[sh].low, range_high: s.rateRanges[sh].high } : {}),
       source: s.rateSources?.[sh] ?? base.rateSource[sh] ?? 'Team default',
     })),
     shore_mix_pct: Object.fromEntries(SHORES.map((sh) => [sh, round1(s.mix[sh])])),
@@ -327,7 +364,8 @@ export function adjustedRoi(base, s, r) {
  * The Sign-Off view with A, B and C recalculated from the levers.
  * With the levers back at the agent's figures, the agent's quote is restored.
  */
-export function applyLevers(view, base, settings) {
+export function applyLevers(view, base, rawSettings) {
+  const settings = normalizeSettings(base, rawSettings);
   const adjusted = isAdjusted(base, settings);
   const r = computeLevers(base, settings, view.templates?.sizing);
   const factor = base.transitionMonths && settings.transitionMonths ? settings.transitionMonths / base.transitionMonths : 1;

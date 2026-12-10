@@ -180,10 +180,18 @@ function readSheet(file, sheet) {
 
 const findCol = (columns, rx, exclude = []) => columns.find((c) => rx.test(c.name) && !exclude.includes(c.col));
 
+// A column that can name rows: not a money or number column, and holding text
+// (when the sheet has rows). "Line Value (USD)" matches "line" but is a price.
+const LABEL_MONEY = /price|rate|cost|fee|charge|\$|usd|eur|gbp|amount|value|total|spend|volume|qty|quantity/i;
+const textCol = (s, c) =>
+  !LABEL_MONEY.test(c.name) &&
+  (s.body.length === 0 || s.body.some((r) => str(r.values[c.col - 1]) && !isNum(r.values[c.col - 1])));
+const findLabel = (s, rx, exclude = []) => s.columns.find((c) => rx.test(c.name) && !exclude.includes(c.col) && textCol(s, c));
+
 /** The text column that names each row. */
 function labelCol(s) {
   return (
-    findCol(s.columns, LABEL_HEADER) ??
+    findLabel(s, LABEL_HEADER) ??
     s.columns.find((c) => s.body.filter((r) => str(r.values[c.col - 1]) && !isNum(r.values[c.col - 1])).length >= s.body.length / 2)
   );
 }
@@ -201,8 +209,8 @@ const ANNUALISE = { monthly: 12, weekly: 52, daily: 250, annual: 1, unspecified:
 
 /** The service-line column, then a different column naming each row. */
 function lineCols(s) {
-  const service = findCol(s.columns, SERVICE_HEADER);
-  const label = findCol(s.columns, LABEL_HEADER, service ? [service.col] : []) ?? labelCol(s) ?? service;
+  const service = findLabel(s, SERVICE_HEADER);
+  const label = findLabel(s, LABEL_HEADER, service ? [service.col] : []) ?? labelCol(s) ?? service;
   return { service: service && service.col !== label?.col ? service : null, label };
 }
 
@@ -254,9 +262,10 @@ function readPricing(s) {
     quantity_column: qty?.name ?? null,
     lines: s.body.slice(0, MAX_LINES).map((r) => ({
       row: r.row,
-      label: str(r.values[(label?.col ?? 0) - 1]),
+      // A blank label cell falls back to the row's first text, so no line is lost.
+      label: str(r.values[(label?.col ?? 0) - 1]) || s.columns.map((c) => r.values[c.col - 1]).map(str).find((v) => v && !isNum(v)) || "",
       service_line: str(r.values[(service?.col ?? 0) - 1]) || null,
-      is_total: /^s*(grand )?total/i.test(str(r.values[(label?.col ?? 0) - 1])) || /^s*(grand )?total/i.test(str(r.values[(service?.col ?? 0) - 1])),
+      is_total: /^\s*(grand |sub-?)?total/i.test(str(r.values[(label?.col ?? 0) - 1])) || /^\s*(grand |sub-?)?total/i.test(str(r.values[(service?.col ?? 0) - 1])),
       cells: cellsOf(s, r),
     })).filter((l) => l.label),
   };

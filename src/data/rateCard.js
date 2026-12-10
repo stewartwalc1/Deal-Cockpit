@@ -12,6 +12,8 @@ const HOURS_PER_YEAR = 1880;
 const DAYS_PER_YEAR = 235;
 
 const RATE_HEADER = /rate|cost|price|salary|ctc|fee|loaded/i;
+const LOW_HEADER = /\b(min|minimum|low|lower|floor|from)\b/i;
+const HIGH_HEADER = /\b(max|maximum|high|upper|ceiling|to)\b/i;
 const SHORE_HEADER = /shore|tier|delivery ?(location|centre|center)|location|country|region|site|geo/i;
 const ROLE_HEADER = /role|position|title|level|grade|designation/i;
 
@@ -61,13 +63,18 @@ function unitOf(header) {
 function findColumns(rows) {
   for (let h = 0; h < Math.min(rows.length, 15); h++) {
     const headers = (rows[h] ?? []).map((c) => String(c ?? ''));
-    const rate = headers.findIndex((c) => RATE_HEADER.test(c) && !/currency/i.test(c));
-    const shore = headers.findIndex((c, i) => i !== rate && SHORE_HEADER.test(c));
+    const rateLike = (c) => RATE_HEADER.test(c) && !/currency/i.test(c);
+    // A rate card may give a range (Min/Max, Low/High) instead of one rate.
+    const low = headers.findIndex((c) => rateLike(c) && LOW_HEADER.test(c));
+    const high = headers.findIndex((c, i) => i !== low && rateLike(c) && HIGH_HEADER.test(c));
+    const single = headers.findIndex((c, i) => i !== low && i !== high && rateLike(c));
+    const rate = single >= 0 ? single : low >= 0 && high >= 0 ? low : -1;
+    const shore = headers.findIndex((c, i) => i !== rate && i !== low && i !== high && SHORE_HEADER.test(c));
     if (rate >= 0 && shore >= 0) {
-      const role = headers.findIndex((c, i) => i !== rate && i !== shore && ROLE_HEADER.test(c));
+      const role = headers.findIndex((c, i) => ![rate, low, high, shore].includes(i) && ROLE_HEADER.test(c));
       // A second location-ish column ("Country" beside "Tier") helps place rows.
-      const extra = headers.findIndex((c, i) => i !== rate && i !== shore && i !== role && SHORE_HEADER.test(c));
-      return { h, headers, rate, shore, role, extra };
+      const extra = headers.findIndex((c, i) => ![rate, low, high, shore, role].includes(i) && SHORE_HEADER.test(c));
+      return { h, headers, rate, shore, role, extra, low: low >= 0 && high >= 0 ? low : -1, high: low >= 0 && high >= 0 ? high : -1 };
     }
   }
   return null;
@@ -82,14 +89,18 @@ export async function readRateCard(file) {
   for (const sheet of sheets) {
     const cols = findColumns(sheet.rows);
     if (!cols) continue;
-    const [unit, factor] = unitOf(cols.headers[cols.rate]);
+    const [unit, factor] = unitOf(cols.headers[cols.low >= 0 ? cols.low : cols.rate]);
     const rows = [];
     let skipped = 0;
     for (const raw of sheet.rows.slice(cols.h + 1)) {
       if (!raw?.some((c) => String(c ?? '').trim())) continue;
       const label = String(raw[cols.shore] ?? '').trim();
       const extra = cols.extra >= 0 ? String(raw[cols.extra] ?? '') : '';
-      const rate = toNumber(raw[cols.rate]);
+      const lowV = cols.low >= 0 ? toNumber(raw[cols.low]) : null;
+      const highV = cols.high >= 0 ? toNumber(raw[cols.high]) : null;
+      const single = cols.rate !== cols.low ? toNumber(raw[cols.rate]) : null;
+      // With a range and no single rate, the midpoint is the starting rate.
+      const rate = single ?? (lowV !== null && highV !== null ? (lowV + highV) / 2 : lowV ?? highV);
       const shore = shoreOf(label, extra);
       if (!shore || rate === null || rate <= 0) {
         skipped++;
@@ -101,15 +112,21 @@ export async function readRateCard(file) {
         role: cols.role >= 0 ? String(raw[cols.role] ?? '').trim() : '',
         rate,
         annual: Math.round(rate * factor),
+        ...(lowV !== null && highV !== null ? { low: Math.round(lowV * factor), high: Math.round(highV * factor) } : {}),
       });
     }
     if (!rows.length) continue;
     const rates = {};
+    const ranges = {};
+    const avg = (list, k) => Math.round(list.reduce((n, r) => n + r[k], 0) / list.length);
     for (const shore of SHORES) {
       const list = rows.filter((r) => r.shore === shore);
-      if (list.length) rates[shore] = Math.round(list.reduce((n, r) => n + r.annual, 0) / list.length);
+      if (!list.length) continue;
+      rates[shore] = avg(list, 'annual');
+      const ranged = list.filter((r) => r.low !== undefined);
+      if (ranged.length) ranges[shore] = { low: avg(ranged, 'low'), high: avg(ranged, 'high') };
     }
-    return { fileName: file.name, sheet: sheet.name, unit, rows, rates, skipped };
+    return { fileName: file.name, sheet: sheet.name, unit, rows, rates, ranges: Object.keys(ranges).length ? ranges : null, skipped };
   }
   throw new Error(
     'No rate card found. The file needs a column naming the shore, tier or location (e.g. "Offshore", "India") and a column with the rate or cost per FTE.'

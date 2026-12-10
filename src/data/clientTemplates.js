@@ -104,24 +104,37 @@ function responseColumns(columns, rows, formulaColumns = []) {
 }
 
 // A total column the app can work out itself: quantity x unit price.
-const MONEY = /price|rate|cost|fee|charge|\$|usd|amount|value|total/i;
-const UNIT_PRICE = /unit|per\b|rate/i;
-const TOTAL = /total|annual|extended|\bext\b|amount|line value|year|monthly charge/i;
-const QUANTITY = /volume|qty|quantity|units|count|# of|number of|transactions|hours|ftes?\b/i;
+const MONEY = /price|rate|cost|fee|charge|\$|usd|eur|gbp|amount|value|total|spend|budget/i;
+const UNIT_PRICE = /unit|per\b|each|rate|\/\s*(unit|item|txn|transaction|hour|hr|fte|month|user)/i;
+const TOTAL = /total|annual|annualized|yearly|extended|\bext\b|amount|line value|year|monthly|subtotal|overall|\bsum\b/i;
+const NOT_UNIT = /total|extended|annual|subtotal|overall/i;
+const QUANTITY =
+  /volume|qty|quantity|units|count|#\s*of|no\.?\s*of|number of|transactions|hours|ftes?\b|headcount|users|seats|licen[cs]es|items|invoices|tickets|documents|\bpos\b|orders|requests|months|term/i;
 const round2 = (n) => Math.round(n * 100) / 100;
 
 /**
  * Total columns in a template, each with the quantity and unit-price columns
  * it multiplies. Works whether or not the client's cell holds a formula.
+ * A team-chosen setup (template.calcOverride) wins over detection.
  * @returns {{ col, qty, unit }[]}
  */
 export function calcColumns(template) {
   const cols = template?.columns ?? [];
-  const unit = cols.find((c) => UNIT_PRICE.test(c) && MONEY.test(c) && !TOTAL.test(c.replace(/unit/i, '')));
+  if (Array.isArray(template?.calcOverride)) {
+    return template.calcOverride.filter((d) => cols.includes(d.col) && cols.includes(d.qty) && cols.includes(d.unit));
+  }
+  const money = cols.filter((c) => MONEY.test(c));
+  const plain = money.filter((c) => !TOTAL.test(c));
+  const unit = money.find((c) => UNIT_PRICE.test(c) && !NOT_UNIT.test(c)) ?? (plain.length === 1 ? plain[0] : null);
   const qtyHint = template?.quantityColumn;
   const qty = qtyHint && cols.includes(qtyHint) ? qtyHint : cols.find((c) => QUANTITY.test(c) && !MONEY.test(c));
   if (!unit || !qty) return [];
-  return cols.filter((c) => c !== unit && c !== qty && TOTAL.test(c) && MONEY.test(c)).map((col) => ({ col, qty, unit }));
+  // Only columns GEP fills (or the client calculates) are worked out: a total
+  // the client typed in themselves is their data and is never overwritten.
+  const ours = new Set([...(template.responseColumns ?? cols), ...(template.formulaColumns ?? [])]);
+  return money
+    .filter((c) => c !== unit && c !== qty && TOTAL.test(c) && ours.has(c))
+    .map((col) => ({ col, qty, unit }));
 }
 
 /** Fill calculated totals: each line's quantity x unit price, and total rows' sums. */
