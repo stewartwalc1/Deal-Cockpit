@@ -6,7 +6,7 @@ import { applyTriageRerun, getDeal, setTriageField, saveStrategy } from '../data
 import { startIntake, startStrategy, extractStructuredOutput } from '../services/orchestrationAPI.js';
 import { useRuns } from '../runs/RunsProvider.jsx';
 import { getDealUploads } from '../data/fileStore.js';
-import { listGaps, mergeTriage, pathLabel } from '../data/triageMerge.js';
+import { gapSource, listGaps, mergeTriage, pathLabel } from '../data/triageMerge.js';
 import EditableText from '../components/EditableText.jsx';
 import RoadmapView from '../components/Roadmap.jsx';
 import { clean } from '../data/companyIntel.js';
@@ -1306,6 +1306,7 @@ export default function TriageDashboard({ decision: decisionProp }) {
               >
                 {triageRunning ? 'Re-running Triage…' : gaps.length ? `Re-run to fill ${gaps.length} gap${gaps.length === 1 ? '' : 's'}` : 'Re-run Triage'}
               </button>
+              {gaps.length > 0 && <GapList gaps={gaps} />}
               <input
                 ref={reuploadRef}
                 type="file"
@@ -1500,6 +1501,38 @@ export default function TriageDashboard({ decision: decisionProp }) {
         />
       )}
 
+    </div>
+  );
+}
+
+/** Which fields the re-run would try to fill, split by where they come from. */
+function GapList({ gaps }) {
+  const [open, setOpen] = useState(false);
+  const docs = gaps.filter((g) => gapSource(g) === 'documents');
+  const research = gaps.filter((g) => gapSource(g) === 'research');
+  const group = (title, note, list) =>
+    list.length > 0 && (
+      <div className="mt-2 first:mt-0">
+        <p className="font-semibold text-slate-800">{title}</p>
+        <p className="text-slate-500">{note}</p>
+        <ul className="mt-1 list-disc space-y-0.5 pl-4 text-slate-700">
+          {list.map((g) => (
+            <li key={g}>{pathLabel(g)}</li>
+          ))}
+        </ul>
+      </div>
+    );
+  return (
+    <div className="relative print:hidden">
+      <button type="button" onClick={() => setOpen((o) => !o)} className="text-xs font-medium text-brand-700 hover:underline" aria-expanded={open}>
+        {open ? 'Hide gaps' : 'Which gaps?'}
+      </button>
+      {open && (
+        <div className="absolute left-0 z-20 mt-2 w-80 rounded-lg border border-slate-200 bg-white p-3 text-xs shadow-lg">
+          {group('From web research', 'A second pass often finds these.', research)}
+          {group('From the RFP documents', 'Only filled if the documents state it; ask the client if not.', docs)}
+        </div>
+      )}
     </div>
   );
 }

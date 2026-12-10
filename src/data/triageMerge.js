@@ -77,11 +77,28 @@ export function mergeTriage(first, second, locked = []) {
   return { merged, filled, added };
 }
 
-/** Every empty or "not found" field in a triage payload, as dotted paths. */
+// Empty on purpose, not missing findings: internal ids, decline drafts on a
+// BID, "nothing missing" lists, and summaries that repeat fields counted
+// elsewhere (deal vitals repeats commercial hints; scoring repeats the rest).
+const NOT_A_GAP = new Set(['deal_id', 'gap_count', 'decline_email_draft', 'internal_decline_summary', 'not_counted', 'ingestion_check']);
+const DERIVED = ['deal_vitals', 'scoring_points', 'scoring_breakdown', 'scoring_rationale'];
+const notAGap = (path) => {
+  const key = path.split('.').pop();
+  return NOT_A_GAP.has(key) || /_gaps$/.test(key) || DERIVED.some((d) => path === d || path.startsWith(`${d}.`));
+};
+
+// Fields read from the client's documents: if the RFP does not state them, a
+// re-run will not find them either. The rest come from web research.
+const FROM_DOCUMENTS = /^(client_name|source_summary|scope_and_requirements|stated_timeline|commercial_hints|stated_strategic_priorities)(\.|$)/;
+
+/** "documents" when the field comes from the RFP itself, "research" otherwise. */
+export const gapSource = (path) => (FROM_DOCUMENTS.test(path) ? 'documents' : 'research');
+
+/** Every empty or "not found" finding in a triage payload, as dotted paths. */
 export function listGaps(triage, locked = []) {
   const gaps = [];
   const walk = (v, path) => {
-    if (path && (isLocked(path, locked) || SKIP.has(path.split('.').pop()))) return;
+    if (path && (isLocked(path, locked) || SKIP.has(path.split('.').pop()) || notAGap(path))) return;
     if (isPlainObject(v) && Object.keys(v).length) {
       for (const [k, child] of Object.entries(v)) walk(child, path ? `${path}.${k}` : k);
       return;
