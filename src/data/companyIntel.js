@@ -154,105 +154,6 @@ function unmappedItem(label) {
   return { label, path: null, source: 'unmapped', value: 'No agent field maps to this box' };
 }
 
-function sampleItem(label, value) {
-  return { label, value, source: 'sample' };
-}
-
-/** The demo set, used only when no orchestration data is present. */
-function sampleCategories(client) {
-  return [
-    {
-      key: 'company',
-      title: 'Company & Business',
-      theme: THEMES.company,
-      items: [
-        sampleItem('Company overview', `${client} is a global manufacturer of industrial components serving automotive, aerospace and energy customers.`),
-        sampleItem('Industry / vertical', 'Industrial manufacturing'),
-        sampleItem('Revenue & employees', '$6.8B annual revenue · ~21,000 employees'),
-        sampleItem('Geographic footprint', '14 countries · 48 plants · HQ in Chicago, IL'),
-        sampleItem('Recent business changes', 'Acquired a European sensor business (2025); divesting a non-core coatings unit (2026).'),
-        sampleItem('Stated strategic priorities', 'Margin expansion, footprint consolidation and faster innovation cycles.'),
-      ],
-    },
-    {
-      key: 'drivers',
-      title: 'Business Drivers',
-      theme: THEMES.drivers,
-      items: [
-        sampleItem('Growth objectives', 'Targeting 6% CAGR through 2028, led by electrification and aerospace aftermarket.'),
-        sampleItem('Cost reduction', '$250M enterprise cost-out program; indirect spend named as a primary lever.'),
-        sampleItem('Operational improvement', 'Shared-services consolidation and standardized global processes.'),
-        sampleItem('Digital transformation', 'Multi-year ERP modernization to SAP S/4HANA.'),
-        sampleItem('AI / automation', 'Pilots in demand forecasting and invoice automation; seeking enterprise-scale use cases.'),
-        sampleItem('Sustainability / ESG', 'Net-zero by 2040; supplier emissions reporting required from 2027.'),
-      ],
-    },
-    {
-      key: 'procurement',
-      title: 'Procurement & Supply Chain',
-      theme: THEMES.procurement,
-      items: [
-        sampleItem('Procurement operating model', 'Hybrid: central strategic sourcing with decentralized plant-level buying.'),
-        sampleItem('Supply chain footprint', '~9,500 suppliers across 40 countries; high direct-materials complexity.'),
-        sampleItem('Procurement challenges', 'Limited spend visibility, maverick buying and manual contract compliance.'),
-        sampleItem('Supply chain challenges', 'Single-source exposure on key components and volatile lead times.'),
-        sampleItem('Procurement maturity', 'Developing: category management in place, limited analytics and automation.'),
-        sampleItem('Procurement systems', 'Established planning processes; low supplier-risk visibility.'),
-      ],
-    },
-    {
-      key: 'technology',
-      title: 'Technology Landscape',
-      theme: THEMES.technology,
-      items: [
-        sampleItem('ERP platforms', 'SAP ECC (legacy) migrating to S/4HANA; one Oracle instance post-acquisition.'),
-        sampleItem('Procurement platforms', 'Ariba (P2P, partial rollout) and in-house sourcing tools.'),
-        sampleItem('Supply chain platforms', 'SAP IBP and regional TMS tools.'),
-        sampleItem('Analytics platforms', 'Power BI and a spend cube refreshed quarterly.'),
-        sampleItem('Cloud strategy', 'Cloud-first for new workloads; some plants require on-premise hosting.'),
-        sampleItem('Digital transformation programs', 'S/4HANA program (2025–2028) and a data-platform consolidation.'),
-      ],
-    },
-    {
-      key: 'competitive',
-      title: 'Competitive & Vendor Landscape',
-      theme: THEMES.competitive,
-      items: [
-        sampleItem('Main competitors', 'Three global component makers and a fast-growing regional specialist.'),
-        sampleItem('Current service providers', 'Regional BPO providers handle AP and procurement help-desk services.'),
-        sampleItem('Consulting partners', 'Large global consultancy leads the S/4HANA program.'),
-        sampleItem('Outsourcing partners', 'Offshore analytics team under a contract expiring in 2027.'),
-        sampleItem('Known vendor relationships', 'Long-standing SAP and Ariba relationships; a prior GEP pilot in 2023.'),
-        sampleItem('Potential incumbents', 'Ariba-aligned integrators and the existing BPO provider.'),
-      ],
-    },
-    {
-      key: 'leadership',
-      title: 'Leadership & Strategic Priorities',
-      theme: THEMES.leadership,
-      items: [
-        sampleItem('CEO priorities', 'Profitable growth and a simpler operating model.'),
-        sampleItem('CFO priorities', 'Working-capital release and delivery of the cost-out target.'),
-        sampleItem('CPO priorities', 'Spend visibility, supplier consolidation and risk resilience.'),
-        sampleItem('CIO priorities', 'Complete the S/4HANA migration and reduce application sprawl.'),
-        sampleItem('Public transformation statements', '“Procurement will be a strategic engine for margin” (FY25 investor day).'),
-      ],
-    },
-    {
-      key: 'opportunities',
-      title: 'Potential Opportunity Areas',
-      theme: THEMES.opportunities,
-      items: [
-        sampleItem('Cost reduction', 'Indirect spend, logistics and MRO consolidation: est. 6–9% addressable savings.'),
-        sampleItem('Process improvement', 'Touchless P2P, contract compliance and supplier onboarding.'),
-        sampleItem('Managed services', 'Sourcing execution and procurement operations for tail spend.'),
-        sampleItem('Consulting', 'Operating-model design and category strategy refresh.'),
-        sampleItem('Software', 'Source-to-Pay suite integrated with S/4HANA.'),
-        sampleItem('AI enablement', 'Spend classification, supplier risk monitoring and negotiation insights.'),
-      ],
-    },
-  ];
-}
 
 /**
  * Map a live orchestration payload onto the cards.
@@ -465,9 +366,9 @@ export function hasCompanyIntel(live) {
 }
 
 /**
- * @param {string} client used only to personalise the sample copy
- * @param {object} [live] flat orchestration output; omit for the demo set
+ * @param {string} _client kept for callers; no sample copy is ever built
+ * @param {object} [live] flat orchestration output
  */
-export function buildCompanyIntel(client, live = null) {
-  return hasCompanyIntel(live) ? liveCategories(live) : sampleCategories(client);
+export function buildCompanyIntel(_client, live = null) {
+  return hasCompanyIntel(live) ? liveCategories(live) : [];
 }

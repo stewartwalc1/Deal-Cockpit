@@ -10,6 +10,7 @@ import {
   readEditorReview,
   readProofPoints,
   strategyForHandoff,
+  withoutSamples,
 } from '../data/strategy.js';
 import { startSignoff, extractStructuredOutput } from '../services/orchestrationAPI.js';
 import { useRuns } from '../runs/RunsProvider.jsx';
@@ -37,7 +38,7 @@ function SourceChip({ source }) {
     live: ['From this run', 'bg-emerald-50 text-emerald-700 ring-emerald-200'],
     partial: ['Partly from this run', 'bg-amber-50 text-amber-800 ring-amber-200'],
     edited: ['Edited by team', 'bg-brand-50 text-brand-800 ring-brand-200'],
-    sample: ['Sample', 'bg-amber-100 text-amber-800 ring-amber-300'],
+    sample: ['Not in this run', 'bg-slate-100 text-slate-600 ring-slate-300'],
   };
   const [label, tone] = styles[source] ?? styles.sample;
   return <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ${tone}`}>{label}</span>;
@@ -291,7 +292,7 @@ function RunStatus({ dealId, hasRun, missing, failedNodes, generatedAt }) {
     return (
       <div className="rounded-xl border border-dashed border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
         <span className="font-semibold">No strategy dossier has been generated for this deal yet</span>, so every
-        section below is sample copy. Go back to{' '}
+        section below is empty. Go back to{' '}
         <Link to={`/deal/${dealId}/triage`} className="font-semibold underline">
           Triage
         </Link>{' '}
@@ -314,8 +315,8 @@ function RunStatus({ dealId, hasRun, missing, failedNodes, generatedAt }) {
       <p className="font-semibold">The Strategy agent&apos;s output did not fill every section</p>
       {missing.length > 0 && (
         <p className="mt-1">
-          Missing or empty: <span className="font-mono text-xs">{missing.join(', ')}</span>. Those sections show sample
-          copy, marked <span className="font-semibold">Sample</span>. Add these keys to the StrategyScreen output schema
+          Missing or empty: <span className="font-mono text-xs">{missing.join(', ')}</span>. Those sections are left
+          empty, marked <span className="font-semibold">Not in this run</span>. Add these keys to the StrategyScreen output schema
           (see docs/strategy-agent-schema.md).
         </p>
       )}
@@ -429,7 +430,7 @@ export default function StrategyViewer() {
   const dealName = stored?.name ?? 'Untitled Deal';
 
   // The team's edited view wins; otherwise build it fresh from the run.
-  const [view, setView] = useState(() => stored?.strategyView ?? buildStrategyView(output));
+  const [view, setView] = useState(() => (stored?.strategyView ? withoutSamples(stored.strategyView) : buildStrategyView(output)));
   const nextThemeId = useRef(Math.max(0, ...view.themes.map((t) => t.id + 1)));
 
   // Persist every edit, but not the initial render: an untouched view is

@@ -21,8 +21,6 @@ export const RAIN_SLOTS = [
     letter: 'R',
     tag: 'Rapport',
     title: 'Why We Are the Right Partner',
-    sample:
-      'Placeholder: Summarize the relationships, shared history and credibility that make GEP a trusted partner for this buyer. Balance advocacy (our ideas) with inquiry (questions we want answered).',
     theme: { badge: 'bg-sky-600', bar: 'border-t-sky-500', text: 'text-sky-700', soft: 'bg-sky-50' },
   },
   {
@@ -31,8 +29,6 @@ export const RAIN_SLOTS = [
     letter: 'A',
     tag: 'Aspirations & Afflictions',
     title: 'Current Reality',
-    sample:
-      'Placeholder: Describe where the client is today: the problems, pains and obstacles holding them back, and what they aspire to achieve.',
     theme: { badge: 'bg-amber-500', bar: 'border-t-amber-500', text: 'text-amber-700', soft: 'bg-amber-50' },
   },
   {
@@ -41,8 +37,6 @@ export const RAIN_SLOTS = [
     letter: 'I',
     tag: 'Impact',
     title: 'Impact of Acting vs. Doing Nothing',
-    sample:
-      'Placeholder: Quantify the business and emotional consequences of both taking action and doing nothing (cost, risk, lost savings, stakeholder pressure).',
     theme: { badge: 'bg-rose-600', bar: 'border-t-rose-500', text: 'text-rose-700', soft: 'bg-rose-50' },
   },
   {
@@ -51,8 +45,6 @@ export const RAIN_SLOTS = [
     letter: 'N',
     tag: 'New Reality',
     title: 'Future Reality',
-    sample:
-      'Placeholder: Paint a clear, compelling picture of the improved future state and what success looks like for the client.',
     theme: { badge: 'bg-emerald-600', bar: 'border-t-emerald-500', text: 'text-emerald-700', soft: 'bg-emerald-50' },
   },
   {
@@ -61,8 +53,6 @@ export const RAIN_SLOTS = [
     letter: 'N',
     tag: 'New Reality',
     title: 'Ways We Can Solve This',
-    sample:
-      'Placeholder: Outline the solution approach, capabilities and delivery model that move the client from current reality to future reality.',
     theme: { badge: 'bg-teal-600', bar: 'border-t-teal-500', text: 'text-teal-700', soft: 'bg-teal-50' },
   },
   {
@@ -71,54 +61,7 @@ export const RAIN_SLOTS = [
     letter: 'IN',
     tag: 'Influence',
     title: 'Reasons to Believe',
-    sample:
-      'Placeholder: List the proof points (case studies, metrics, references, awards, analyst recognition) that give the buyer confidence we can deliver.',
     theme: { badge: 'bg-violet-600', bar: 'border-t-violet-500', text: 'text-violet-700', soft: 'bg-violet-50' },
-  },
-];
-
-export const SAMPLE_COMPETITORS = [
-  {
-    name: 'Accenture',
-    strengths: ['Global delivery scale and brand recognition', 'Deep ERP integration practice', 'Existing C-suite relationships'],
-    counters: [
-      'Unified AI-native platform vs. stitched-together partner tools',
-      'Faster time-to-value with pre-built ERP connectors',
-      'Procurement-specialist team, not generalist consultants',
-    ],
-  },
-  {
-    name: 'WNS',
-    strengths: ['Low-cost offshore BPO model', 'Strong analytics workforce', 'Flexible commercial terms'],
-    counters: [
-      'Technology-led automation lowers total cost beyond labor arbitrage',
-      'Single platform of record for spend, contracts and suppliers',
-      'Outcome-based pricing tied to realized savings',
-    ],
-  },
-  {
-    name: 'Coupa',
-    strengths: ['Strong P2P brand in the market', 'Large community benchmark dataset', 'Intuitive end-user UX'],
-    counters: [
-      'End-to-end S2P depth including complex direct sourcing',
-      'Software plus managed services under one accountable partner',
-      'Configurable workflows without costly customizations',
-    ],
-  },
-];
-
-export const SAMPLE_THEMES = [
-  {
-    title: 'Seamless Operational Transition',
-    body: 'A proven, phased transition methodology that protects business continuity, with dedicated change management and parallel-run safeguards ensuring zero disruption to ongoing procurement operations.',
-  },
-  {
-    title: 'AI-Driven Savings at Scale',
-    body: 'GEP’s unified AI platform surfaces savings opportunities across every category, turning spend visibility into realized, auditable value from the first quarter of go-live.',
-  },
-  {
-    title: 'One Accountable Partner',
-    body: 'Technology, managed services and category expertise delivered by a single partner, eliminating integration risk and providing one point of accountability for outcomes.',
   },
 ];
 
@@ -162,6 +105,21 @@ function normaliseModel(value) {
 }
 
 /**
+ * A saved view from before sample copy was removed: empty every section
+ * that still holds sample text, so it can never pass as a finding.
+ */
+export function withoutSamples(view) {
+  if (!view?.sources) return view;
+  const s = view.sources;
+  return {
+    ...view,
+    rain: (view.rain ?? []).map((r) => (r.source === 'sample' ? { ...r, body: '' } : r)),
+    competitors: s.competitors === 'sample' ? [] : view.competitors,
+    themes: s.themes === 'sample' ? [] : view.themes,
+  };
+}
+
+/**
  * Build the Strategy window from a run's output.
  *
  * @param {object|null} output structured data from the Strategy orchestration
@@ -198,7 +156,7 @@ export function buildStrategyView(output) {
     return {
       key: slot.key,
       title: entry.title ?? slot.title,
-      body: entry.body ?? slot.sample,
+      body: entry.body ?? '',
       source: entry.body ? 'live' : 'sample',
     };
   });
@@ -248,8 +206,8 @@ export function buildStrategyView(output) {
     discoveryQuestions,
     openRisks,
     rain,
-    competitors: competitors.length ? competitors : SAMPLE_COMPETITORS,
-    themes: (themes.length ? themes : SAMPLE_THEMES).map((t, i) => ({ ...t, id: i })),
+    competitors,
+    themes: themes.map((t, i) => ({ ...t, id: i })),
     sources,
   };
 }

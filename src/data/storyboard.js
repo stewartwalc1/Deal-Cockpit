@@ -10,17 +10,6 @@ import { clean } from './companyIntel.js';
 
 export const STORYBOARD_SCHEMA_KEYS = ['deck_title', 'golden_thread', 'slides'];
 
-const SAMPLE_CARDS = [
-  ['Executive Context & Need', 'Our Understanding of the Core Problem', 'Restate the client’s procurement challenges in their own language to show we listened.', 'Icon Grid'],
-  ['Executive Context & Need', 'Why Change, Why Now', 'Quantify the cost of inaction and the market pressures driving transformation.', 'Bar Chart'],
-  ['GEP’s Solution & Operating Model', 'Target Operating Model', 'Show how GEP platform, people and process combine into one managed service.', 'Org Chart'],
-  ['GEP’s Solution & Operating Model', 'Platform Capabilities Mapped to Requirements', 'Map each key requirement to the GEP module and capability that addresses it.', 'Table'],
-  ['Transition, Timelines & Governance', 'Phased Transition Roadmap', 'A low-risk, wave-based rollout across regions with clear go-live milestones.', 'Timeline Graphic'],
-  ['Transition, Timelines & Governance', 'Governance Framework', 'Steering committee cadence, KPIs and escalation paths for joint accountability.', 'Process Flow'],
-  ['Commercials & Value Commitment', 'Commercial Summary', 'Transparent pricing structure with options aligned to the client’s budget cycle.', 'Table'],
-  ['Commercials & Value Commitment', 'Value Commitment', 'Guaranteed savings targets and outcome-based incentives backed by GEP.', 'Quote Callout'],
-].map(([section, title, description, visual]) => ({ section, title, description, visual }));
-
 const first = (obj, keys) => {
   if (!obj || typeof obj !== 'object') return undefined;
   for (const k of keys) if (obj[k] !== undefined && obj[k] !== null) return obj[k];
@@ -139,7 +128,7 @@ export function buildStoryboardView(output, brief) {
   const briefSlides = objRows(brief?.must_include_slides).map((s) => readSlide(s)).filter((s) => s.title);
 
   const source = agentBoard || slides.length ? 'live' : briefSlides.length ? 'brief' : 'sample';
-  const board = agentBoard ?? toBoard(slides.length ? slides : briefSlides.length ? briefSlides : SAMPLE_CARDS, source);
+  const board = agentBoard ?? toBoard(slides.length ? slides : briefSlides, source);
 
   return {
     deckTitle: text(first(root, ['deck_title', 'title', 'proposal_title'])) ?? '',

@@ -10,25 +10,8 @@ import { templatesForHandoff } from './clientTemplates.js';
 
 export const SIGNOFF_SCHEMA_KEYS = ['delivery_model', 'extended.executive_summary', 'staffing', 'milestones', 'commercials'];
 
-export const SAMPLE_STAFFING = [
-  { tier: 'Onshore', location: 'US/Client Site', fte: '2', roles: 'Program Director, Sol. Architect' },
-  { tier: 'Nearshore', location: 'Costa Rica', fte: '3', roles: 'Operations Team Leads' },
-  { tier: 'Offshore', location: 'India', fte: '12', roles: 'S2P Buying Helpdesk Agents' },
-];
 
-export const SAMPLE_MILESTONES = [
-  { when: 'Day 1–30', label: 'Resource Mobilization & Knowledge Transfer' },
-  { when: 'Day 31–60', label: 'Shadow Operations (Parallel Run)' },
-  { when: 'Day 61–90', label: 'Pilot Cutover & Helpdesk Go-Live' },
-  { when: 'Day 90+', label: 'Steady-State Operations & SLA Tracking' },
-];
 
-export const SAMPLE_COMMERCIALS = [
-  { label: 'Current Client Run-rate Cost', value: '$2.4M', note: '' },
-  { label: 'GEP Target Run-rate Cost', value: '$1.92M', note: '' },
-  { label: 'Committed EBITDA Cost Savings', value: '$480K', note: '20%' },
-  { label: 'One-Time Transition Cost', value: '$75K', note: '' },
-];
 
 export const DEFAULT_APPROVERS = ['BD/Delivery Lead Approval', 'Finance Department Approval', 'Vertical Lead Approval'];
 
@@ -152,6 +135,18 @@ const objRows = (v) => (Array.isArray(v) ? v.filter((x) => x && typeof x === 'ob
  * @param {object|null} output   structured data from the Sign-Off orchestration
  * @param {string} [strategyModel] delivery model the Strategy window settled on
  */
+/** A saved view from before sample figures were removed: empty those sections. */
+export function withoutSamples(view) {
+  if (!view?.sources) return view;
+  const s = view.sources;
+  return {
+    ...view,
+    staffing: s.staffing === 'sample' ? [] : view.staffing,
+    milestones: s.milestones === 'sample' ? [] : view.milestones,
+    commercials: s.commercials === 'sample' ? [] : view.commercials,
+  };
+}
+
 export function buildSignoffView(output, strategyModel) {
   const sources = {};
   const pkg = packageOf(output);
@@ -235,9 +230,9 @@ export function buildSignoffView(output, strategyModel) {
   return {
     deliveryModel,
     summary: summary ?? '',
-    staffing: staffing.length ? staffing : SAMPLE_STAFFING,
-    milestones: milestones.length ? milestones : SAMPLE_MILESTONES,
-    commercials: commercials.length ? commercials : SAMPLE_COMMERCIALS,
+    staffing,
+    milestones,
+    commercials,
     assumptions,
     risks,
     dependencies,

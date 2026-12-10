@@ -592,10 +592,9 @@ export default function StoryboardCanvas() {
             with <span className="font-semibold">Approve &amp; Proceed to Storyboarding</span>.
           </div>
         )}
-        {!output && source === 'sample' && (
+        {source === 'sample' && (
           <div className="rounded-xl border border-dashed border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-            <span className="font-semibold">No storyboard has been generated for this deal yet</span>, so these are sample
-            cards. Generate one from{' '}
+            <span className="font-semibold">The Storyboard run returned no slides</span>. Regenerate it from{' '}
             <Link to={`/deal/${dealId}/signoff`} className="font-semibold underline">
               Solution Sign-Off
             </Link>

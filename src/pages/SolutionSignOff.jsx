@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { getDeal, saveStageView, saveStageResult } from '../data/dealStore.js';
-import { buildSignoffView, missingSignoffKeys, readSignoffDetail, signoffForHandoff, totalFte } from '../data/signoff.js';
+import { buildSignoffView, withoutSamples, missingSignoffKeys, readSignoffDetail, signoffForHandoff, totalFte } from '../data/signoff.js';
 import { buildStrategyView, strategyForHandoff } from '../data/strategy.js';
 import { extractStructuredOutput } from '../services/orchestrationAPI.js';
 import { startStoryboard } from '../services/storyboardAPI.js';
@@ -33,7 +33,7 @@ function SourceChip({ source }) {
     live: ['From this run', 'bg-emerald-50 text-emerald-700 ring-emerald-200'],
     strategy: ['From Strategy', 'bg-indigo-50 text-indigo-700 ring-indigo-200'],
     edited: ['Edited by team', 'bg-brand-50 text-brand-800 ring-brand-200'],
-    sample: ['Sample', 'bg-amber-100 text-amber-800 ring-amber-300'],
+    sample: ['Not in this run', 'bg-slate-100 text-slate-600 ring-slate-300'],
   };
   const [label, tone] = styles[source] ?? styles.sample;
   return <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ${tone}`}>{label}</span>;
@@ -372,7 +372,7 @@ function RunStatus({ dealId, hasRun, missing, failedNodes, generatedAt }) {
     return (
       <div className="rounded-xl border border-dashed border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
         <span className="font-semibold">No sign-off package has been generated for this deal yet</span>, so the
-        sections below are sample figures. Go back to{' '}
+        sections below are empty. Go back to{' '}
         <Link to={`/deal/${dealId}/strategy`} className="font-semibold underline">
           Strategy
         </Link>{' '}
@@ -393,8 +393,8 @@ function RunStatus({ dealId, hasRun, missing, failedNodes, generatedAt }) {
       <p className="font-semibold">The Sign-Off agent&apos;s output did not fill every section</p>
       {missing.length > 0 && (
         <p className="mt-1">
-          Missing or empty: <span className="font-mono text-xs">{missing.join(', ')}</span>. Those sections show sample
-          figures, marked <span className="font-semibold">Sample</span> (see docs/signoff-agent-schema.md).
+          Missing or empty: <span className="font-mono text-xs">{missing.join(', ')}</span>. Those sections are left
+          empty, marked <span className="font-semibold">Not in this run</span> (see docs/signoff-agent-schema.md).
         </p>
       )}
       {failedNodes.length > 0 && (
@@ -428,7 +428,7 @@ export default function SolutionSignOff() {
   // transition templates and the volumes staffing is sized from.
   const workbook = stored?.workbook ?? null;
   const [view, setView] = useState(() => {
-    const v = stored?.signoffView ?? buildSignoffView(output, strategyModel);
+    const v = stored?.signoffView ? withoutSamples(stored.signoffView) : buildSignoffView(output, strategyModel);
     return v.templates ? v : { ...v, templates: buildClientTemplates(output, workbook) };
   });
 

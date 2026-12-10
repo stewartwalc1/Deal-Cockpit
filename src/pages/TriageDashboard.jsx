@@ -404,7 +404,8 @@ function NoIntelDiagnostic({ live, shapes = [], failedNodes = [] }) {
 
 function CompanyIntelSection({ client, live, shapes, failedNodes, onEdit, edits = [] }) {
   const isLive = hasCompanyIntel(live);
-  const categories = buildCompanyIntel(client, live);
+  // No intel in the run means no cards: never the fictional sample set.
+  const categories = isLive ? buildCompanyIntel(client, live) : [];
 
   return (
     <section>
@@ -419,7 +420,7 @@ function CompanyIntelSection({ client, live, shapes, failedNodes, onEdit, edits 
               isLive ? 'bg-emerald-500/20 text-emerald-100 ring-emerald-300/40' : 'bg-white/15 ring-white/30'
             }`}
           >
-            {isLive ? 'From this run' : 'Sample data'}
+            {isLive ? 'From this run' : 'Not in this run'}
           </span>
         </div>
       </div>

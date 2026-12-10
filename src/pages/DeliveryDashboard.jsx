@@ -29,7 +29,7 @@ function SourceChip({ source }) {
     storyboard: ['Preview from Storyboard', 'bg-indigo-50 text-indigo-700 ring-indigo-200'],
     fallback: ['Rebuilt from Storyboard', 'bg-orange-50 text-orange-800 ring-orange-300'],
     edited: ['Edited by team', 'bg-brand-50 text-brand-800 ring-brand-200'],
-    sample: ['Sample', 'bg-amber-100 text-amber-800 ring-amber-300'],
+    sample: ['Not in this run', 'bg-slate-100 text-slate-600 ring-slate-300'],
   };
   const [label, tone] = styles[source] ?? styles.sample;
   return <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ${tone}`}>{label}</span>;

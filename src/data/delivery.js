@@ -8,7 +8,8 @@
 import { clean } from './companyIntel.js';
 
 /** Bump when the view's shape changes, so saved views are rebuilt. */
-export const DELIVERY_VIEW_VERSION = 2;
+// 3: views saved before sample slides were removed are rebuilt.
+export const DELIVERY_VIEW_VERSION = 3;
 
 export const DELIVERY_SCHEMA_KEYS = ['delivery_package.deck.slides', 'delivery_package.blueprint'];
 
@@ -31,26 +32,6 @@ const DEFAULT_PALETTE = {
   sky: { bg: 'from-sky-900 to-cyan-600', hex: ['#0C4A6E', '#0891B2'], accent: '#06B6D4' },
 };
 const PALETTE_ORDER = ['brand_deep', 'slate', 'brand_bright', 'indigo', 'emerald', 'sky'];
-
-export const SAMPLE_DECK = [
-  { title: 'Executive Summary', subtitle: 'Transforming Source-to-Pay into a Strategic Advantage', bullets: [] },
-  { title: 'Our Understanding', subtitle: 'Fragmented processes, limited spend visibility, rising costs', bullets: [] },
-  { title: 'The GEP Solution', subtitle: 'Unified AI platform + Managed Services operating model', bullets: [] },
-  { title: 'Transition Roadmap', subtitle: '90-day path from mobilization to steady state', bullets: [] },
-  { title: 'Value Commitment', subtitle: 'Committed annual savings and cost takeout', bullets: [] },
-];
-
-export const SAMPLE_BLUEPRINT = [
-  {
-    title: 'Current-State Procurement Landscape',
-    body: 'Describe the client’s current procurement function, systems and key metrics against benchmark.',
-    table: { headers: ['Metric', 'Current State', 'Industry Benchmark'], rows: [['Spend Under Management', '—', '—']] },
-    visual: 'Side-by-side benchmark bar chart.',
-  },
-  { title: 'GEP Managed Services Operating Model', body: 'Explain the delivery tiers and how they combine.', visual: '3-tier support diagram.' },
-  { title: 'Transition Plan', body: 'Phases from mobilization to steady state.', visual: 'Horizontal timeline.' },
-  { title: 'Commercial Proposal & ROI', body: 'Run-rate reduction, savings and transition investment.', visual: 'Waterfall chart.' },
-];
 
 const first = (obj, keys) => {
   if (!obj || typeof obj !== 'object') return undefined;
@@ -290,7 +271,7 @@ export function buildDeliveryView(output, storyboard) {
 
   // Every slide marked as a fallback means the slide builders did not run.
   const deckSource = deck.length ? (deck.every((s) => s.fallback) ? 'fallback' : 'live') : fromStoryboard.length ? 'storyboard' : 'sample';
-  const slides = (deck.length ? deck : fromStoryboard.length ? fromStoryboard : SAMPLE_DECK).map((s, i) => {
+  const slides = (deck.length ? deck : fromStoryboard).map((s, i) => {
     const theme = DEFAULT_PALETTE[PALETTE_ORDER[i % PALETTE_ORDER.length]];
     return { bg: theme.bg, hex: theme.hex, accent: theme.accent, ...s };
   });
@@ -308,7 +289,7 @@ export function buildDeliveryView(output, storyboard) {
     deckSubtitle: ext?.deckSubtitle ?? '',
     tagline: ext?.tagline ?? '',
     slides,
-    blueprint: (blueprint.length ? blueprint : SAMPLE_BLUEPRINT).map((e, i) => ({ number: e.number ?? String(i + 1), ...e })),
+    blueprint: blueprint.map((e, i) => ({ number: e.number ?? String(i + 1), ...e })),
     coverLetter: ext?.coverLetter ?? '',
     responsePlan: ext?.responsePlan ?? null,
     openItems: ext?.openItems ?? [],

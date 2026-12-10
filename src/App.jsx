@@ -1,6 +1,7 @@
 import { Navigate, Route, Routes } from 'react-router-dom';
 import AppLayout from './components/layout/AppLayout.jsx';
 import { RunsProvider } from './runs/RunsProvider.jsx';
+import StageGate from './components/StageGate.jsx';
 import DealsDashboard from './pages/DealsDashboard.jsx';
 import IntakePortal from './pages/IntakePortal.jsx';
 import TriageDashboard from './pages/TriageDashboard.jsx';
@@ -20,11 +21,11 @@ export default function App() {
           <Route path="intake" element={<Navigate to="/new" replace />} />
           <Route path="deal/:dealId">
             <Route index element={<Navigate to="triage" replace />} />
-            <Route path="triage" element={<TriageDashboard />} />
-            <Route path="strategy" element={<StrategyViewer />} />
-            <Route path="signoff" element={<SolutionSignOff />} />
-            <Route path="storyboard" element={<StoryboardCanvas />} />
-            <Route path="delivery" element={<DeliveryDashboard />} />
+            <Route path="triage" element={<StageGate stage="triage"><TriageDashboard /></StageGate>} />
+            <Route path="strategy" element={<StageGate stage="strategy"><StrategyViewer /></StageGate>} />
+            <Route path="signoff" element={<StageGate stage="signoff"><SolutionSignOff /></StageGate>} />
+            <Route path="storyboard" element={<StageGate stage="storyboard"><StoryboardCanvas /></StageGate>} />
+            <Route path="delivery" element={<StageGate stage="delivery"><DeliveryDashboard /></StageGate>} />
           </Route>
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>
