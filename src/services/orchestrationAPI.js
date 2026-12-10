@@ -293,7 +293,7 @@ export async function startStrategy({ deal, triage, editedFields = [], overrideR
  * @param {object} [args.triage]       the reviewed triage, for scope and commercial detail
  * @param {(event: object) => void} [args.onEvent]
  */
-export async function startSignoff({ deal, strategy, editedSections = [], triage, workbook = null, onEvent }) {
+export async function startSignoff({ deal, strategy, editedSections = [], triage, workbook = null, rateCard = null, levers = null, onEvent }) {
   const payload = {
     request: 'Build the solution sign-off package (resource structure, implementation plan and commercials) for this opportunity from the reviewed strategy below.',
     deal_id: deal.id,
@@ -308,6 +308,13 @@ export async function startSignoff({ deal, strategy, editedSections = [], triage
     // workbook: size from estimates and say so.
     client_workbook: workbook,
     staffing_basis: workbook?.volumes?.length ? 'client_volumes' : 'estimate',
+    // A GEP rate card uploaded on the Sign-Off page: use these loaded annual
+    // costs per FTE instead of researched rates, and cite the file as the source.
+    rate_card: rateCard,
+    // The team's lever settings from the previous package (shore mix,
+    // automation, span of control, overhead, transition length): start from
+    // them rather than re-deriving.
+    team_levers: levers,
     strategy,
     triage: triage ?? null,
   };

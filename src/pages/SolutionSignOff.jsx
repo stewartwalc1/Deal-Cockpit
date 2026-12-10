@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { getDeal, saveStageView, saveStageResult } from '../data/dealStore.js';
-import { buildSignoffView, withoutSamples, missingSignoffKeys, readSignoffDetail, signoffForHandoff, totalFte } from '../data/signoff.js';
+import { buildSignoffView, leverSummary, withoutSamples, missingSignoffKeys, signoffDetailFor, signoffForHandoff, totalFte } from '../data/signoff.js';
 import { buildStrategyView, strategyForHandoff } from '../data/strategy.js';
-import { extractStructuredOutput } from '../services/orchestrationAPI.js';
+import { extractStructuredOutput, startSignoff } from '../services/orchestrationAPI.js';
 import { startStoryboard } from '../services/storyboardAPI.js';
 import { useRuns } from '../runs/RunsProvider.jsx';
 import {
@@ -23,6 +23,8 @@ import { linkify } from '../utils/formatters.jsx';
 import { buildClientTemplates } from '../data/clientTemplates.js';
 import { ClientTemplateCard, VolumeSizingCard } from '../components/ClientTemplates.jsx';
 import { downloadPricingWorkbook } from '../data/pricingWorkbook.js';
+import LeverPanel from '../components/LeverPanel.jsx';
+import { applyLevers, buildLeverBase, defaultSettings } from '../data/levers.js';
 
 const cardClass = 'rounded-xl border border-slate-200 bg-white p-6 shadow-sm';
 const TIER_COLORS = ['bg-brand-700', 'bg-brand-500', 'bg-sky-400', 'bg-sky-300', 'bg-slate-400'];
@@ -33,6 +35,7 @@ function SourceChip({ source }) {
     live: ['From this run', 'bg-emerald-50 text-emerald-700 ring-emerald-200'],
     strategy: ['From Strategy', 'bg-indigo-50 text-indigo-700 ring-indigo-200'],
     edited: ['Edited by team', 'bg-brand-50 text-brand-800 ring-brand-200'],
+    adjusted: ['Adjusted by levers', 'bg-violet-100 text-violet-800 ring-violet-300'],
     sample: ['Not in this run', 'bg-slate-100 text-slate-600 ring-slate-300'],
   };
   const [label, tone] = styles[source] ?? styles.sample;
@@ -302,7 +305,7 @@ const APPROVAL_TONE = {
 };
 
 /** Approvals are recorded by the team; the agent only suggests who must approve. */
-function ApprovalPanel({ approvals, onChange }) {
+function ApprovalPanel({ approvals, onChange, adjusted }) {
   const approvedCount = approvals.filter((a) => a.status === 'approved').length;
   const set = (i, patch) => onChange(approvals.map((a, j) => (j === i ? { ...a, ...patch } : a)));
   const mark = (i, status) => set(i, { status, at: status === 'pending' ? null : new Date().toISOString() });
@@ -311,6 +314,7 @@ function ApprovalPanel({ approvals, onChange }) {
     const when = a.at ? new Date(a.at).toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' }) : '';
     if (a.status === 'approved') return `Approved${a.by ? ` by ${a.by}` : ''}${when ? ` (${when})` : ''}`;
     if (a.status === 'rejected') return `Rejected${a.by ? ` by ${a.by}` : ''}${when ? ` (${when})` : ''}`;
+    if (a.reopened) return 'Pending Review: reopened because the levers changed the numbers after approval';
     return 'Pending Review';
   };
 
@@ -322,6 +326,12 @@ function ApprovalPanel({ approvals, onChange }) {
           {approvedCount} of {approvals.length} approved
         </span>
       </div>
+      {adjusted && (
+        <p className="mt-2 rounded-md bg-violet-50 px-3 py-2 text-xs text-violet-800">
+          The approver briefs were written by the agent for its original quote. The levers have changed the numbers:
+          approve against the adjusted figures in Sections A, B and C.
+        </p>
+      )}
       <div className="mt-4 grid gap-4 md:grid-cols-3">
         {approvals.map((a, i) => {
           const [box, tone] = APPROVAL_TONE[a.status] ?? APPROVAL_TONE.pending;
@@ -443,12 +453,34 @@ export default function SolutionSignOff() {
     setView((v) => ({ ...v, [field]: value, sources: section ? { ...v.sources, [section]: 'edited' } : v.sources }));
   };
 
+  // --- Commercial levers: recalculate A, B and C from the agent's quote.
+  const leverBase = useMemo(() => buildLeverBase(output), [output]);
+  const leverSettings = view.levers?.settings ?? (leverBase ? defaultSettings(leverBase) : null);
+  const changeLevers = (settings, rateCard) => {
+    touched.current = true;
+    setView((v) => {
+      const next = applyLevers(v, leverBase, settings);
+      return rateCard ? { ...next, levers: { ...next.levers, rateCard } } : next;
+    });
+  };
+  const resetLevers = () => {
+    touched.current = true;
+    setView((v) => {
+      const next = applyLevers(v, leverBase, defaultSettings(leverBase));
+      return { ...next, levers: { ...next.levers, rateCard: null } };
+    });
+  };
+
   const updateTemplate = (part) => (value) => {
     touched.current = true;
-    setView((v) => ({
-      ...v,
-      templates: { ...v.templates, [part]: value, sources: { ...v.templates.sources, [part]: 'edited' } },
-    }));
+    setView((v) => {
+      const next = {
+        ...v,
+        templates: { ...v.templates, [part]: value, sources: { ...v.templates.sources, [part]: 'edited' } },
+      };
+      // Volume-based sizing feeds the levers: keep A, B and C in step.
+      return part === 'sizing' && next.levers?.settings?.sizing === 'volumes' ? applyLevers(next, leverBase, next.levers.settings) : next;
+    });
   };
 
   // --- The filled-in client pricing workbook (dollar figures live here, not in the deck).
@@ -456,7 +488,7 @@ export default function SolutionSignOff() {
   const downloadWorkbook = async () => {
     setWorkbookState({ busy: true });
     try {
-      const r = await downloadPricingWorkbook({ dealId, dealName, view, detail: readSignoffDetail(output) });
+      const r = await downloadPricingWorkbook({ dealId, dealName, view, detail: signoffDetailFor(view, output) });
       setWorkbookState({
         note:
           r.mode === 'client-file'
@@ -470,7 +502,7 @@ export default function SolutionSignOff() {
   };
 
   const missing = output ? missingSignoffKeys(output) : [];
-  const detail = readSignoffDetail(output);
+  const detail = signoffDetailFor(view, output);
   const failedNodes = runInfo.failedNodes ?? [];
   const pending = view.approvals.filter((a) => a.status !== 'approved');
   const rejected = view.approvals.filter((a) => a.status === 'rejected');
@@ -532,6 +564,62 @@ export default function SolutionSignOff() {
         };
         saveStageResult(dealId, 'storyboard', structured.data, info);
         return { path: `/deal/${dealId}/storyboard`, state: { storyboard: structured.data, ...info } };
+      },
+    });
+  };
+
+  // --- Re-run the Sign-Off agent with an uploaded rate card and the levers.
+  const rerunningSignoff = Boolean(activeRun('signoff', dealId));
+  const rerunSignoff = () => {
+    const running = activeRun('signoff', dealId);
+    if (running) return bringToFront(running.id);
+    if (!window.confirm('Re-running replaces this Sign-Off package, including edits and recorded approvals, with a new one built on the uploaded rate card. Continue?')) {
+      return;
+    }
+    const current = getDeal(dealId) ?? stored;
+    const triage = current?.triage ?? null;
+    const strategyView = current?.strategyView ?? (current?.strategy ? buildStrategyView(current.strategy) : null);
+    const { strategy, editedSections } = strategyView
+      ? strategyForHandoff(strategyView, current.strategy, triage)
+      : { strategy: null, editedSections: [] };
+    const card = view.levers?.rateCard;
+    startRun({
+      kind: 'signoff',
+      dealId,
+      title: 'Rebuilding Solution Sign-Off Package',
+      failTitle: 'Sign-off package could not be rebuilt',
+      doneLabel: 'Sign-off package ready',
+      subject: current?.client ?? dealName,
+      detail: `Sending the strategy, the rate card ${card?.fileName ?? ''} and the team's lever settings to the Sign-Off agent.`,
+      task: async (onEvent) => {
+        const events = await startSignoff({
+          deal: { id: dealId, client: current?.client ?? dealName, decision: current?.decision, score: current?.score },
+          strategy,
+          editedSections,
+          triage,
+          workbook: current?.workbook ?? null,
+          rateCard: card
+            ? {
+                file_name: card.fileName,
+                sheet: card.sheet,
+                rate_unit_in_file: card.unit,
+                loaded_annual_cost_per_fte_by_shore: card.rates,
+                rows: card.rows.map((r) => ({ shore: r.shore, location: r.label, role: r.role || null, loaded_annual_cost_per_fte: r.annual })),
+              }
+            : null,
+          levers: leverSummary(view.levers),
+          onEvent,
+        });
+        const structured = extractStructuredOutput(events);
+        if (!structured) throw new Error('The Sign-Off orchestration finished without returning a result.');
+        const info = {
+          sessionId: structured.sessionId,
+          shapes: structured.shapes,
+          failedNodes: structured.failedNodes,
+          dataKeys: Object.keys(structured.data),
+        };
+        saveStageResult(dealId, 'signoff', structured.data, info);
+        return { path: `/deal/${dealId}/signoff`, state: { signoff: structured.data, ...info } };
       },
     });
   };
@@ -619,6 +707,20 @@ export default function SolutionSignOff() {
       )}
 
       <ReadinessCard readiness={detail?.readiness} />
+
+      {leverBase && leverSettings && (
+        <LeverPanel
+          base={leverBase}
+          settings={leverSettings}
+          adjusted={Boolean(view.levers?.adjusted)}
+          sizing={view.templates?.sizing}
+          rateCard={view.levers?.rateCard ?? null}
+          onChange={changeLevers}
+          onReset={resetLevers}
+          onRerun={rerunSignoff}
+          rerunning={rerunningSignoff}
+        />
+      )}
 
       <div className="grid gap-6 lg:grid-cols-3">
         <SectionCard label="Section A · People" title="Proposed Resource Structure" source={view.sources.staffing}>
@@ -827,7 +929,7 @@ export default function SolutionSignOff() {
         </DetailSection>
       )}
 
-      <ApprovalPanel approvals={view.approvals} onChange={update('approvals')} />
+      <ApprovalPanel approvals={view.approvals} onChange={update('approvals')} adjusted={Boolean(view.levers?.adjusted)} />
 
       <div className="flex flex-col-reverse gap-3 border-t border-slate-200 pt-6 sm:flex-row sm:justify-end print:hidden">
         <button

@@ -4,7 +4,7 @@ import { getDeal, saveStageView } from '../data/dealStore.js';
 import { buildDeliveryView, DELIVERY_VIEW_VERSION, missingDeliveryKeys, readFiles } from '../data/delivery.js';
 import { downloadBlueprintDocx, downloadDeckPptx } from '../data/deliveryExport.js';
 import { buildStoryboardView } from '../data/storyboard.js';
-import { buildSignoffView, readSignoffDetail } from '../data/signoff.js';
+import { buildSignoffView, signoffDetailFor } from '../data/signoff.js';
 import { buildClientTemplates } from '../data/clientTemplates.js';
 import { downloadPricingWorkbook } from '../data/pricingWorkbook.js';
 import EditableText from '../components/EditableText.jsx';
@@ -487,7 +487,7 @@ export default function DeliveryDashboard() {
     build('workbook', async () => {
       const base = stored.signoffView ?? buildSignoffView(stored.signoff);
       const signoffView = base.templates ? base : { ...base, templates: buildClientTemplates(stored.signoff, stored.workbook ?? null) };
-      const r = await downloadPricingWorkbook({ dealId, dealName, view: signoffView, detail: readSignoffDetail(stored.signoff) });
+      const r = await downloadPricingWorkbook({ dealId, dealName, view: signoffView, detail: signoffDetailFor(signoffView, stored.signoff) });
       setWorkbookNote(r.mode === 'client-file' ? `Filled ${r.written} cells in the client's workbook.` : 'Built a new workbook (no client workbook was kept for this deal).');
     });
 

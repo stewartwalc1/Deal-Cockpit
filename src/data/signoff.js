@@ -116,13 +116,13 @@ function normaliseModel(value) {
  * output. The orchestration duplicates staffing, milestones and commercials at
  * the top level, but the package is its final, revised version.
  */
-function packageOf(output) {
+export function packageOf(output) {
   const pkg = output?.solution_package;
   return pkg && typeof pkg === 'object' ? pkg : output ?? {};
 }
 
 /** `solution_package.extended`: the detail behind the headline package. */
-function extendedOf(output) {
+export function extendedOf(output) {
   const ext = packageOf(output)?.extended;
   return ext && typeof ext === 'object' ? ext : output ?? {};
 }
@@ -261,6 +261,17 @@ function readBrief(brief) {
  * governance, risk register, compliance, scope and benchmark sources. Each
  * part is null or empty when the run did not include it.
  */
+/**
+ * The detail as the team left it: when the levers moved the numbers, the ROI
+ * workings show the adjusted model instead of the agent's.
+ */
+export function signoffDetailFor(view, output) {
+  const roi = view?.levers?.roi;
+  if (!output || !roi) return readSignoffDetail(output);
+  const pkg = packageOf(output);
+  return readSignoffDetail({ ...output, solution_package: { ...pkg, extended: { ...extendedOf(output), roi_model: roi } } });
+}
+
 export function readSignoffDetail(output) {
   if (!output) return null;
   const ext = extendedOf(output);
@@ -390,6 +401,26 @@ export function missingSignoffKeys(output) {
   return missing;
 }
 
+/** The lever settings in plain terms, for the next agent and the run export. */
+export function leverSummary(levers) {
+  const s = levers?.settings;
+  if (!s) return null;
+  const r1 = (n) => (n === null || n === undefined ? null : Math.round(Number(n) * 10) / 10);
+  return {
+    shore_mix_pct: Object.fromEntries(Object.entries(s.mix).map(([k, v]) => [k, r1(v)])),
+    automation_pct: r1(s.automation),
+    coverage_uplift_pct: r1(s.coverage),
+    span_of_control: r1(s.span),
+    loaded_cost_per_fte: s.rates,
+    rate_sources: s.rateSources ?? null,
+    gep_overhead_pct: r1(s.overhead),
+    current_run_rate_annual: s.currentRunRate,
+    transition_months: r1(s.transitionMonths),
+    sizing_basis: s.sizing === 'volumes' ? 'client_volumes' : 'agent_baseline',
+    rate_card_file: levers.rateCard?.fileName ?? null,
+  };
+}
+
 /** Sum of FTE column, when every row is a number. */
 export function totalFte(staffing) {
   const nums = staffing.map((s) => Number(String(s.fte).replace(/[^\d.]/g, '')));
@@ -430,13 +461,18 @@ export function signoffForHandoff(view, output) {
   // client pricing workbook, not the storyboard or deck.
   const { client_pricing_lines: _pricing, ...templates } = templatesForHandoff(view.templates);
   Object.assign(approved, templates);
+  // Figures recalculated by the team's levers replace the agent's ROI model.
+  if (view.levers?.roi) {
+    approved.roi_model = view.levers.roi;
+    approved.lever_settings = leverSummary(view.levers);
+  }
   if (ext.readiness) approved.readiness = ext.readiness;
   if (ext.sla_kpis) approved.sla_kpis = ext.sla_kpis;
   if (ext.governance) approved.governance = ext.governance;
   if (ext.risk_register) approved.risk_register = ext.risk_register;
 
   const editedSections = Object.entries(view.sources)
-    .filter(([, s]) => s === 'edited')
+    .filter(([, s]) => s === 'edited' || s === 'adjusted')
     .map(([k]) => k);
 
   const storyboardBrief = pkg.storyboard_brief ?? output?.storyboard_brief ?? null;
@@ -487,7 +523,9 @@ export function signoffForHandoff(view, output) {
           assumptions: view.assumptions,
           client_dependencies: view.dependencies ?? ext.client_dependencies,
           clarification_questions: view.questions ?? ext.clarification_questions,
+          ...(view.levers?.roi ? { roi_model: view.levers.roi } : {}),
         },
+        ...(view.levers?.roi ? { team_levers: leverSummary(view.levers) } : {}),
         ...templates,
         storyboard_brief: storyboardBrief,
         team_edited_sections: editedSections,
