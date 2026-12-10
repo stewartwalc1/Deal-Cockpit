@@ -10,7 +10,8 @@
 
 import { getDealFiles } from './fileStore.js';
 import { totalFte } from './signoff.js';
-import { sizedTotal } from './clientTemplates.js';
+import { calcColumns, recalc, sizedTotal } from './clientTemplates.js';
+import { colLetter } from '../../shared/workbook.js';
 
 const BRAND = 'FF1F57D1';
 const HEAD_FILL = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE2E8F0' } };
@@ -30,6 +31,22 @@ function fillSheet(wb, template) {
   const ws = wb.getWorksheet(template.sheet);
   if (!ws) return 0;
   let written = 0;
+  // Totals go in as live formulas (quantity x unit price; SUM on total rows),
+  // so the client's file keeps calculating. The client's own formulas stay.
+  const calc = new Map(calcColumns(template).map((d) => [d.col, d]));
+  const letter = (c) => colLetter(template.columnNumbers[c]);
+  const writeCalc = (rowNum, c, r, sumFrom) => {
+    const d = calc.get(c);
+    const col = template.columnNumbers[c];
+    if (!col || !template.columnNumbers[d.qty] || !template.columnNumbers[d.unit]) return;
+    const cell = ws.getRow(rowNum).getCell(col);
+    if (hasFormula(cell)) return;
+    const result = typeof r.cells[c] === 'number' ? r.cells[c] : undefined;
+    const formula = sumFrom ? `SUM(${letter(c)}${sumFrom}:${letter(c)}${rowNum - 1})` : `${letter(d.qty)}${rowNum}*${letter(d.unit)}${rowNum}`;
+    cell.value = { formula, ...(result !== undefined ? { result } : {}) };
+    cell.numFmt = '$#,##0.00';
+    written++;
+  };
   // Rows the team added go below the client's rows (or the header row).
   const added = template.rows.filter((r) => r.added && Object.values(r.cells).some((v) => v !== null && v !== ''));
   if (added.length) {
@@ -37,6 +54,10 @@ function fillSheet(wb, template) {
     added.forEach((r, i) => {
       const row = ws.getRow(last + 1 + i);
       for (const c of template.columns) {
+        if (calc.has(c)) {
+          writeCalc(last + 1 + i, c, r);
+          continue;
+        }
         const col = template.columnNumbers[c];
         const v = toValue(r.cells[c]);
         if (!col || v === null) continue;
@@ -46,9 +67,18 @@ function fillSheet(wb, template) {
       }
     });
   }
+  let firstLine = null;
   for (const r of template.rows) {
-    if (r.isTotal || !r.row) continue;
+    if (!r.row) continue;
+    if (r.isTotal) {
+      if (firstLine) for (const c of calc.keys()) writeCalc(r.row, c, r, firstLine);
+      firstLine = null;
+      continue;
+    }
+    firstLine ??= r.row;
+    for (const c of calc.keys()) writeCalc(r.row, c, r);
     for (const c of template.responseColumns) {
+      if (calc.has(c)) continue;
       const col = template.columnNumbers[c];
       const v = toValue(r.cells[c]);
       if (!col || v === null) continue;
@@ -164,7 +194,8 @@ function save(buffer, name) {
  */
 export async function downloadPricingWorkbook({ dealId, dealName, view, detail }) {
   const ExcelJS = (await import('exceljs')).default;
-  const t = view.templates ?? {};
+  const raw = view.templates ?? {};
+  const t = { ...raw, pricing: recalc(raw.pricing), sla: recalc(raw.sla), transition: recalc(raw.transition) };
   const files = await getDealFiles(dealId);
   const original = files.find((f) => /\.(xlsx|xlsm)$/i.test(f.name) && f.name === (t.pricing?.file ?? t.sla?.file ?? t.transition?.file));
 

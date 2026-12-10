@@ -2,6 +2,7 @@
 // deal. Until then the page says what generates it, instead of showing
 // sample content that could pass for a real result.
 
+import { Fragment } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { getDeal } from '../data/dealStore.js';
 import { STAGE_SOURCE, stageLabel, stageReady } from '../data/deals.js';
@@ -21,7 +22,9 @@ export default function StageGate({ stage, children }) {
       </Empty>
     );
   }
-  if (stageReady(deal, stage)) return children;
+  // Keyed by deal, so moving straight from one deal to another starts fresh
+  // instead of keeping the previous deal's page state.
+  if (stageReady(deal, stage)) return <Fragment key={dealId}>{children}</Fragment>;
 
   const src = STAGE_SOURCE[stage];
   const running = activeRun(stage, dealId);

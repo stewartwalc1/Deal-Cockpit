@@ -103,6 +103,57 @@ function responseColumns(columns, rows, formulaColumns = []) {
   return columns.filter((c) => !formulaColumns.includes(c) && rows.every((r) => str(r.cells?.[c]) === ''));
 }
 
+// A total column the app can work out itself: quantity x unit price.
+const MONEY = /price|rate|cost|fee|charge|\$|usd|amount|value|total/i;
+const UNIT_PRICE = /unit|per\b|rate/i;
+const TOTAL = /total|annual|extended|\bext\b|amount|line value|year|monthly charge/i;
+const QUANTITY = /volume|qty|quantity|units|count|# of|number of|transactions|hours|ftes?\b/i;
+const round2 = (n) => Math.round(n * 100) / 100;
+
+/**
+ * Total columns in a template, each with the quantity and unit-price columns
+ * it multiplies. Works whether or not the client's cell holds a formula.
+ * @returns {{ col, qty, unit }[]}
+ */
+export function calcColumns(template) {
+  const cols = template?.columns ?? [];
+  const unit = cols.find((c) => UNIT_PRICE.test(c) && MONEY.test(c) && !TOTAL.test(c.replace(/unit/i, '')));
+  const qtyHint = template?.quantityColumn;
+  const qty = qtyHint && cols.includes(qtyHint) ? qtyHint : cols.find((c) => QUANTITY.test(c) && !MONEY.test(c));
+  if (!unit || !qty) return [];
+  return cols.filter((c) => c !== unit && c !== qty && TOTAL.test(c) && MONEY.test(c)).map((col) => ({ col, qty, unit }));
+}
+
+/** Fill calculated totals: each line's quantity x unit price, and total rows' sums. */
+export function recalc(template) {
+  const defs = calcColumns(template);
+  if (!template || !defs.length) return template;
+  const rows = template.rows.map((r) => {
+    if (r.isTotal) return r;
+    const cells = { ...r.cells };
+    for (const { col, qty, unit } of defs) {
+      const q = num(cells[qty]);
+      const u = num(cells[unit]);
+      cells[col] = q !== null && u !== null ? round2(q * u) : null;
+    }
+    return { ...r, cells };
+  });
+  // Total rows sum the line rows above them (back to the previous total row).
+  let start = 0;
+  const out = rows.map((r, i) => {
+    if (!r.isTotal) return r;
+    const lines = rows.slice(start, i).filter((x) => !x.isTotal);
+    start = i + 1;
+    const cells = { ...r.cells };
+    for (const { col } of defs) {
+      const vals = lines.map((x) => num(x.cells[col])).filter((v) => v !== null);
+      cells[col] = vals.length ? round2(vals.reduce((a, b) => a + b, 0)) : null;
+    }
+    return { ...r, cells };
+  });
+  return { ...template, rows: out, calculated: defs };
+}
+
 /** Match the agent's answer to a client row: by Excel row, then by label. */
 function answerFor(rows, list, labelKey) {
   const byRow = new Map(list.filter((a) => a.row !== undefined).map((a) => [Number(a.row), a]));
@@ -136,6 +187,7 @@ function mirror(template, list) {
     formulaColumns: template.formula_columns ?? [],
     columnNumbers: template.column_numbers ?? {},
     headerRow: template.header_row ?? null,
+    quantityColumn: template.quantity_column ?? null,
     fromClient: true,
     rows: source.map((r) => {
       const a = find(r);
@@ -156,9 +208,9 @@ function mirror(template, list) {
  * @param {object|null} workbook  the workbook profile saved at intake
  */
 export function buildClientTemplates(output, workbook) {
-  const pricing = mirror(workbook?.pricing_template ?? null, answers(output, 'client_pricing_lines'));
-  const sla = mirror(workbook?.sla_template ?? null, answers(output, 'client_sla_rows'));
-  const transition = mirror(workbook?.transition_template ?? null, answers(output, 'client_transition_rows'));
+  const pricing = recalc(mirror(workbook?.pricing_template ?? null, answers(output, 'client_pricing_lines')));
+  const sla = recalc(mirror(workbook?.sla_template ?? null, answers(output, 'client_sla_rows')));
+  const transition = recalc(mirror(workbook?.transition_template ?? null, answers(output, 'client_transition_rows')));
   const sizing = buildSizing(output, workbook);
   const status = (t, key) => (!t ? 'none' : answers(output, key).length ? 'live' : 'template');
   return {

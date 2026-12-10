@@ -2,7 +2,7 @@
 // volumes, and their own pricing, SLA and transition templates with GEP's
 // answers in the columns the client left blank.
 
-import { resize, sizedTotal } from '../data/clientTemplates.js';
+import { calcColumns, recalc, resize, sizedTotal } from '../data/clientTemplates.js';
 
 const card = 'rounded-xl border border-slate-200 bg-white p-5 shadow-sm';
 const cellInput =
@@ -117,15 +117,20 @@ export function VolumeSizingCard({ templates, approvedFte, source, onChange }) {
 }
 
 /** One of the client's templates, with GEP's answers in the columns they left blank. */
-export function ClientTemplateCard({ label, title, template, source, onChange, emptyNote }) {
-  if (!template) return null;
-  const answer = new Set(template.responseColumns);
-  const unanswered = template.rows.filter((r) => !r.isTotal && template.responseColumns.some((c) => (r.cells[c] ?? '') === '')).length;
+export function ClientTemplateCard({ label, title, template: saved, source, onChange, emptyNote }) {
+  if (!saved) return null;
+  // Totals are worked out on every render, so views saved before a change still show them.
+  const template = recalc(saved);
+  // Totals the app works out (quantity x unit price); never typed, never a gap.
+  const calc = new Map(calcColumns(template).map((d) => [d.col, d]));
+  const answer = new Set(template.responseColumns.filter((c) => !calc.has(c)));
+  const unanswered = template.rows.filter((r) => !r.isTotal && [...answer].some((c) => (r.cells[c] ?? '') === '')).length;
+  const formulaCols = new Set(template.formulaColumns ?? []);
   const setCell = (key, col) => (e) => {
     const raw = e.target.value;
     const n = Number(raw.replace(/[$,\s]/g, ''));
     const value = raw.trim() === '' ? null : Number.isFinite(n) && /^[\s$\d,.-]+$/.test(raw) ? n : raw;
-    onChange({
+    onChange(recalc({
       ...template,
       rows: template.rows.map((r) => {
         if (r.key !== key) return r;
@@ -134,12 +139,12 @@ export function ClientTemplateCard({ label, title, template, source, onChange, e
         const label = r.added ? String(template.columns.map((c) => cells[c]).find((v) => v !== null && v !== undefined && v !== '') ?? '') : r.label;
         return { ...r, cells, label };
       }),
-    });
+    }));
   };
   // Rows the team adds: every column is theirs to fill, and they can be removed.
   const addRow = () =>
     onChange({ ...template, rows: [...template.rows, { row: null, key: `n${Date.now()}`, label: '', cells: {}, added: true }] });
-  const removeRow = (key) => onChange({ ...template, rows: template.rows.filter((r) => r.key !== key) });
+  const removeRow = (key) => onChange(recalc({ ...template, rows: template.rows.filter((r) => r.key !== key) }));
   const hasAdded = template.rows.some((r) => r.added);
 
   return (
@@ -174,7 +179,19 @@ export function ClientTemplateCard({ label, title, template, source, onChange, e
             <tr>
               {template.fromClient && <th className="px-2 py-2 text-slate-400">Row</th>}
               {template.columns.map((c) => (
-                <th key={c} className={`px-2 py-2 ${answer.has(c) ? 'text-brand-700' : ''}`}>{c}</th>
+                <th
+                  key={c}
+                  className={`px-2 py-2 ${calc.has(c) ? 'text-emerald-700' : answer.has(c) ? 'text-brand-700' : ''}`}
+                  title={calc.has(c) ? `Calculated: ${calc.get(c).qty} × ${calc.get(c).unit}` : undefined}
+                >
+                  {c}
+                  {calc.has(c) && (
+                    <span className="block text-[10px] font-normal normal-case text-emerald-600">
+                      = {calc.get(c).qty} × {calc.get(c).unit}
+                      {formulaCols.has(c) ? ' (client formula)' : ''}
+                    </span>
+                  )}
+                </th>
               ))}
               {hasAdded && <th className="w-8" />}
             </tr>
@@ -184,7 +201,11 @@ export function ClientTemplateCard({ label, title, template, source, onChange, e
               <tr key={r.key} className={r.isTotal ? 'bg-slate-50 font-semibold' : ''}>
                 {template.fromClient && <td className="px-2 py-1 text-xs text-slate-400">{r.added ? 'new' : r.row}</td>}
                 {template.columns.map((c) =>
-                  (answer.has(c) || r.added) && !r.isTotal ? (
+                  calc.has(c) ? (
+                    <td key={c} className="bg-emerald-50/50 px-2 py-1 text-right font-medium tabular-nums text-emerald-800">
+                      {fmtCell(c, r.cells[c])}
+                    </td>
+                  ) : (answer.has(c) || r.added) && !r.isTotal ? (
                     <td key={c} className="px-1 py-0.5">
                       <input
                         aria-label={`${r.label} ${c}`}
