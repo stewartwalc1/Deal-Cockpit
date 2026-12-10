@@ -1,5 +1,6 @@
-// Keeps each deal's original workbook files in the browser (IndexedDB), so the
-// filled-in pricing workbook can be written into the client's own template.
+// Keeps each deal's intake documents in the browser (IndexedDB): the client's
+// workbook, so the pricing response can be written into it, and the RFP
+// documents, so Triage can be re-run without uploading them again.
 //
 // sessionStorage is too small for files, so they live here instead. Like the
 // deal store, this is a prototype stand-in for a real backend.
@@ -28,9 +29,9 @@ async function tx(mode, fn) {
 
 export const isWorkbookFile = (f) => /\.(xlsx|xlsm|csv)$/i.test(f?.name ?? '');
 
-/** Store a deal's workbook files ({ name, type, blob }). Failures are non-fatal. */
+/** Store a deal's intake files ({ name, type, blob }). Failures are non-fatal. */
 export async function saveDealFiles(dealId, files) {
-  const kept = files.filter(isWorkbookFile).map((f) => ({ name: f.name, type: f.type, blob: f }));
+  const kept = files.map((f) => ({ name: f.name, type: f.type, blob: f }));
   if (!kept.length) return;
   try {
     await tx('readwrite', (s) => s.put(kept, dealId));
@@ -39,7 +40,13 @@ export async function saveDealFiles(dealId, files) {
   }
 }
 
-/** The deal's stored workbook files, or []. */
+/** The deal's stored intake files, or []. */
+/** The stored intake files as File objects, ready to send again. */
+export async function getDealUploads(dealId) {
+  const files = await getDealFiles(dealId);
+  return files.map((f) => new File([f.blob], f.name, { type: f.type }));
+}
+
 export async function getDealFiles(dealId) {
   try {
     const req = await tx('readonly', (s) => s.get(dealId));

@@ -2,9 +2,11 @@ import { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { buildCompanyIntel, hasCompanyIntel, diagnoseCompanyIntel, INTEL_SECTION_KEYS } from '../data/companyIntel.js';
 import { VERTICAL_LEADS } from '../data/verticalLeads.js';
-import { getDeal, setTriageField, saveStrategy } from '../data/dealStore.js';
-import { startStrategy, extractStructuredOutput } from '../services/orchestrationAPI.js';
+import { applyTriageRerun, getDeal, setTriageField, saveStrategy } from '../data/dealStore.js';
+import { startIntake, startStrategy, extractStructuredOutput } from '../services/orchestrationAPI.js';
 import { useRuns } from '../runs/RunsProvider.jsx';
+import { getDealUploads } from '../data/fileStore.js';
+import { listGaps, mergeTriage, pathLabel } from '../data/triageMerge.js';
 import EditableText from '../components/EditableText.jsx';
 import RoadmapView from '../components/Roadmap.jsx';
 import { clean } from '../data/companyIntel.js';
@@ -990,6 +992,45 @@ function TeamIntelSection({ value, onSave }) {
   );
 }
 
+/** What the last re-run filled, and how its own verdict compared. */
+function RerunNote({ rerun, first, count }) {
+  const n = rerun.filled.length;
+  const verdictDiffers =
+    (rerun.secondDecision && rerun.secondDecision !== first.decision) ||
+    (rerun.secondScore !== null && rerun.secondScore !== undefined && Number(rerun.secondScore) !== Number(first.score));
+  return (
+    <div className="rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-900">
+      <p>
+        <span className="font-semibold">
+          Re-run{count > 1 ? ` #${count}` : ''} filled {n} of {rerun.gapsBefore} empty field{rerun.gapsBefore === 1 ? '' : 's'}
+        </span>
+        {rerun.added.length > 0 && ` and added items to ${rerun.added.length} list${rerun.added.length === 1 ? '' : 's'}`}
+        {' '}({new Date(rerun.at).toLocaleString()}). Everything the first run found, and every team edit, was kept.
+      </p>
+      {verdictDiffers && (
+        <p className="mt-1 text-xs">
+          The second run on its own scored {rerun.secondScore ?? '?'} ({rerun.secondDecision === 'NO_BID' ? 'No-Bid' : 'Bid'}). This
+          assessment keeps the first run&apos;s {first.score} ({first.decision === 'NO_BID' ? 'No-Bid' : 'Bid'}); edit the score if the
+          new findings change it.
+        </p>
+      )}
+      {n + rerun.added.length > 0 && (
+        <details className="mt-1.5 text-xs">
+          <summary className="cursor-pointer font-semibold text-brand-700">What was filled</summary>
+          <ul className="mt-1 list-disc space-y-0.5 pl-5">
+            {rerun.filled.map((p) => (
+              <li key={p}>{pathLabel(p)}</li>
+            ))}
+            {rerun.added.map((p) => (
+              <li key={`+${p}`}>{pathLabel(p)} (new items added)</li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </div>
+  );
+}
+
 export default function TriageDashboard({ decision: decisionProp }) {
   const { dealId } = useParams();
   const navigate = useNavigate();
@@ -1142,6 +1183,79 @@ export default function TriageDashboard({ decision: decisionProp }) {
     });
   };
 
+  // --- Re-run Triage to fill gaps --------------------------------------------
+  // The research agents often find on a second pass what the first missed.
+  // The re-run sends the same documents and notes, plus the list of empty
+  // fields, and only fills those: first-run findings and team edits are kept.
+  const reuploadRef = useRef(null);
+  const triageRunning = activeRun('triage', dealId);
+  const gaps = live ? listGaps(live, edits) : [];
+  const lastRerun = stored?.triageReruns?.at(-1) ?? null;
+
+  const rerunTriage = async (pickedFiles) => {
+    if (triageRunning) return bringToFront(triageRunning.id);
+    const current = getDeal(dealId) ?? stored;
+    const files = pickedFiles ?? (await getDealUploads(dealId));
+    const notes = current?.intakeNotes ?? '';
+    if (!files.length && !notes.trim()) {
+      // A deal from before documents were kept: ask for them once.
+      reuploadRef.current?.click();
+      return;
+    }
+    if (hasStrategy && !window.confirm('The Strategy dossier was built from the current triage. Re-running only fills empty fields, but you may want to regenerate Strategy afterwards. Continue?')) {
+      return;
+    }
+    const gapList = listGaps(current.triage, current.triageEdits ?? []);
+    const secondPass = [
+      notes,
+      '## Second pass',
+      'This is a second Triage run on the same opportunity. The first run could not find the fields below.',
+      'Search harder for these specifically (company filings, press releases, annual reports, the RFP documents). Leave a field as "Not found" only if it is truly unavailable.',
+      ...gapList.slice(0, 60).map((p) => `- ${pathLabel(p)} (${p})`),
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    startRun({
+      kind: 'triage',
+      dealId,
+      title: 'Re-running Triage',
+      failTitle: 'Triage re-run could not be completed',
+      doneLabel: 'Triage gaps filled',
+      subject: deal.client,
+      detail: `Searching again for ${gapList.length} field${gapList.length === 1 ? '' : 's'} the first run could not find. Findings you already have are kept.`,
+      task: async (onEvent) => {
+        let workbook = null;
+        const events = await startIntake({
+          notes: secondPass,
+          files,
+          onEvent: (event) => {
+            if (event.type === 'FILES_EXTRACTED') workbook = event.workbook ?? null;
+            onEvent(event);
+          },
+        });
+        const structured = extractStructuredOutput(events);
+        if (!structured) throw new Error('The Triage orchestration finished without returning a result.');
+        // Merge into the triage as it is now, edits made during the run included.
+        const latest = getDeal(dealId) ?? current;
+        const { merged, filled, added } = mergeTriage(latest.triage, structured.data, latest.triageEdits ?? []);
+        const saved = applyTriageRerun(dealId, merged, {
+          at: Date.now(),
+          sessionId: structured.sessionId,
+          gapsBefore: gapList.length,
+          filled,
+          added,
+          secondDecision: structured.data?.triage_decision ?? null,
+          secondScore: structured.data?.deal_viability_score ?? null,
+          failedNodes: structured.failedNodes,
+          workbook,
+        });
+        if (saved) setStored(saved);
+        return { path: `/deal/${dealId}/triage` };
+      },
+    });
+  };
+
   // Export what this run returned and which boxes it left empty, so a run can
   // be inspected outside the browser (the deal only lives in sessionStorage).
   const downloadRun = () => {
@@ -1182,6 +1296,30 @@ export default function TriageDashboard({ decision: decisionProp }) {
               Sample data · run an intake for live results
             </span>
           )}
+          {live && stored && (
+            <>
+              <button
+                type="button"
+                onClick={() => rerunTriage()}
+                className="rounded-lg border border-brand-300 bg-brand-50 px-4 py-2 text-sm font-semibold text-brand-800 shadow-sm hover:bg-brand-100 print:hidden"
+                title="Run Triage again and fill only the fields the first run could not find"
+              >
+                {triageRunning ? 'Re-running Triage…' : gaps.length ? `Re-run to fill ${gaps.length} gap${gaps.length === 1 ? '' : 's'}` : 'Re-run Triage'}
+              </button>
+              <input
+                ref={reuploadRef}
+                type="file"
+                multiple
+                accept=".pdf,.docx,.xlsx,.xlsm,.csv,.txt,.md"
+                className="hidden"
+                onChange={(e) => {
+                  const picked = Array.from(e.target.files ?? []);
+                  e.target.value = '';
+                  if (picked.length) rerunTriage(picked);
+                }}
+              />
+            </>
+          )}
           {live && (
             <button
               type="button"
@@ -1200,6 +1338,8 @@ export default function TriageDashboard({ decision: decisionProp }) {
           </button>
         </div>
       </div>
+
+      {lastRerun && <RerunNote rerun={lastRerun} first={{ decision: deal.decision, score: deal.score }} count={stored.triageReruns.length} />}
 
       {/ail/i.test(String(live?.ingestion_status ?? '')) && (
         <div role="alert" className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">

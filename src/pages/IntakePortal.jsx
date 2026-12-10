@@ -84,6 +84,9 @@ export default function IntakePortal() {
           dataKeys: Object.keys(structured.data),
           // Structured fields from the client's workbook, if one was uploaded.
           workbook,
+          // Kept so Triage can be re-run with the same input.
+          intakeNotes: runNotes,
+          intakeFiles: names,
         };
         // Saved before anything opens it, so the deal reaches the dashboard and
         // survives a refresh of the Triage window.

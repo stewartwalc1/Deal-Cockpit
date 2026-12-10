@@ -101,6 +101,20 @@ export function setTriageField(id, path, value) {
 }
 
 /**
+ * Apply a Triage re-run: the merged payload (gaps filled, first-run findings
+ * and team edits kept), what it filled, and the second run's own verdict.
+ */
+export function applyTriageRerun(id, merged, rerun) {
+  return mutateDeal(id, (deal) => ({
+    ...deal,
+    triageOriginal: deal.triageOriginal ?? deal.triage,
+    triage: merged,
+    triageReruns: [...(deal.triageReruns ?? []), rerun],
+    ...(rerun.workbook && !deal.workbook ? { workbook: rerun.workbook } : {}),
+  }));
+}
+
+/**
  * Store a stage agent's result on the deal as `<stage>`, with run details as
  * `<stage>Run`. Any earlier edits to that stage (`<stage>View`) are dropped,
  * because they were made against the previous result.
