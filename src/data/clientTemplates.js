@@ -135,6 +135,7 @@ function mirror(template, list) {
     priceColumns: template.price_columns ?? [],
     formulaColumns: template.formula_columns ?? [],
     columnNumbers: template.column_numbers ?? {},
+    headerRow: template.header_row ?? null,
     fromClient: true,
     rows: source.map((r) => {
       const a = find(r);
@@ -195,7 +196,9 @@ export function templatesForHandoff(t) {
     m?.rows?.map((r) => ({
       row: r.row,
       label: r.label,
-      values: Object.fromEntries(m.responseColumns.map((c) => [c, r.cells[c] ?? null])),
+      // A row the team added has no client cells: every column is GEP's answer.
+      values: Object.fromEntries((r.added ? m.columns : m.responseColumns).map((c) => [c, r.cells[c] ?? null])),
+      ...(r.added ? { added_by_team: true } : {}),
     })) ?? [];
   return {
     volume_sizing: t.sizing.rows.map((r) => ({

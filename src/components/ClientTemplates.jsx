@@ -125,8 +125,22 @@ export function ClientTemplateCard({ label, title, template, source, onChange, e
     const raw = e.target.value;
     const n = Number(raw.replace(/[$,\s]/g, ''));
     const value = raw.trim() === '' ? null : Number.isFinite(n) && /^[\s$\d,.-]+$/.test(raw) ? n : raw;
-    onChange({ ...template, rows: template.rows.map((r) => (r.key === key ? { ...r, cells: { ...r.cells, [col]: value } } : r)) });
+    onChange({
+      ...template,
+      rows: template.rows.map((r) => {
+        if (r.key !== key) return r;
+        const cells = { ...r.cells, [col]: value };
+        // A row the team added is named by its first filled column.
+        const label = r.added ? String(template.columns.map((c) => cells[c]).find((v) => v !== null && v !== undefined && v !== '') ?? '') : r.label;
+        return { ...r, cells, label };
+      }),
+    });
   };
+  // Rows the team adds: every column is theirs to fill, and they can be removed.
+  const addRow = () =>
+    onChange({ ...template, rows: [...template.rows, { row: null, key: `n${Date.now()}`, label: '', cells: {}, added: true }] });
+  const removeRow = (key) => onChange({ ...template, rows: template.rows.filter((r) => r.key !== key) });
+  const hasAdded = template.rows.some((r) => r.added);
 
   return (
     <section className={card}>
@@ -147,7 +161,13 @@ export function ClientTemplateCard({ label, title, template, source, onChange, e
           {unanswered > 0 && <Chip tone="estimate">{unanswered} row{unanswered === 1 ? '' : 's'} to complete</Chip>}
         </div>
       </div>
-      {source === 'template' && emptyNote && <p className="mt-2 text-sm text-amber-800">{emptyNote}</p>}
+      {source === 'template' && emptyNote && template.rows.length > 0 && <p className="mt-2 text-sm text-amber-800">{emptyNote}</p>}
+      {template.rows.length === 0 && (
+        <p className="mt-2 text-sm text-amber-800">
+          {template.fromClient ? "The client's template has its columns but no rows yet." : 'No rows yet.'} Use{' '}
+          <span className="font-semibold">+ Add row</span> for each line GEP is responding with.
+        </p>
+      )}
       <div className="mt-3 overflow-x-auto rounded-lg border border-slate-200">
         <table className="min-w-full divide-y divide-slate-200 text-sm">
           <thead className="bg-slate-50 text-left text-xs font-semibold text-slate-600">
@@ -156,14 +176,15 @@ export function ClientTemplateCard({ label, title, template, source, onChange, e
               {template.columns.map((c) => (
                 <th key={c} className={`px-2 py-2 ${answer.has(c) ? 'text-brand-700' : ''}`}>{c}</th>
               ))}
+              {hasAdded && <th className="w-8" />}
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
             {template.rows.map((r) => (
               <tr key={r.key} className={r.isTotal ? 'bg-slate-50 font-semibold' : ''}>
-                {template.fromClient && <td className="px-2 py-1 text-xs text-slate-400">{r.row}</td>}
+                {template.fromClient && <td className="px-2 py-1 text-xs text-slate-400">{r.added ? 'new' : r.row}</td>}
                 {template.columns.map((c) =>
-                  answer.has(c) && !r.isTotal ? (
+                  (answer.has(c) || r.added) && !r.isTotal ? (
                     <td key={c} className="px-1 py-0.5">
                       <input
                         aria-label={`${r.label} ${c}`}
@@ -177,11 +198,31 @@ export function ClientTemplateCard({ label, title, template, source, onChange, e
                     <td key={c} className="bg-slate-50/60 px-2 py-1 text-slate-600">{fmtCell(c, r.cells[c])}</td>
                   )
                 )}
+                {hasAdded && (
+                  <td className="px-1 text-center">
+                    {r.added && (
+                      <button
+                        type="button"
+                        onClick={() => removeRow(r.key)}
+                        className="rounded p-1 text-xs text-slate-300 hover:bg-rose-50 hover:text-rose-600 print:hidden"
+                        aria-label="Remove row"
+                        title="Remove row"
+                      >
+                        ✕
+                      </button>
+                    )}
+                  </td>
+                )}
               </tr>
             ))}
           </tbody>
         </table>
       </div>
+      {template.columns.length > 0 && (
+        <button type="button" onClick={addRow} className="mt-3 text-xs font-medium text-brand-700 hover:underline print:hidden">
+          + Add row
+        </button>
+      )}
     </section>
   );
 }

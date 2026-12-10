@@ -30,6 +30,22 @@ function fillSheet(wb, template) {
   const ws = wb.getWorksheet(template.sheet);
   if (!ws) return 0;
   let written = 0;
+  // Rows the team added go below the client's rows (or the header row).
+  const added = template.rows.filter((r) => r.added && Object.values(r.cells).some((v) => v !== null && v !== ''));
+  if (added.length) {
+    const last = Math.max(0, template.headerRow ?? 0, ...template.rows.filter((r) => r.row).map((r) => r.row)) || ws.lastRow?.number || 1;
+    added.forEach((r, i) => {
+      const row = ws.getRow(last + 1 + i);
+      for (const c of template.columns) {
+        const col = template.columnNumbers[c];
+        const v = toValue(r.cells[c]);
+        if (!col || v === null) continue;
+        row.getCell(col).value = v;
+        if (typeof v === 'number' && /price|rate|cost|fee|amount|\$|usd|charge/i.test(c)) row.getCell(col).numFmt = '$#,##0.00';
+        written++;
+      }
+    });
+  }
   for (const r of template.rows) {
     if (r.isTotal || !r.row) continue;
     for (const c of template.responseColumns) {
