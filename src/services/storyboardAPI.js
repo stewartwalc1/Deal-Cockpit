@@ -38,6 +38,10 @@ export async function startStoryboard({
     triage_decision: deal.decision,
     deal_viability_score: deal.score,
     signoff_team_edited_sections: editedSections,
+    // Dollar figures (prices, run-rates, savings in $) go in the client pricing
+    // workbook, built from the approved Sign-Off. Slides use %, FTE and timelines.
+    pricing_policy:
+      'Do not put dollar amounts on slides. Prices, run-rates, savings and transition costs in dollars belong in the client pricing workbook. On slides, use percentages, FTE counts, timelines and SLAs, and refer to "the pricing workbook" for figures.',
     // Sent in the Sign-Off agent's own shape (what the Storyboard orchestration
     // reads) and as a flat summary.
     solution_package: solutionPackage ?? null,

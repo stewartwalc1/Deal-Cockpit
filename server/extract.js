@@ -6,6 +6,8 @@
 
 import mammoth from 'mammoth';
 import { PDFParse } from 'pdf-parse';
+import ExcelJS from 'exceljs';
+import { parseCsv, profileWorkbooks, workbookToText } from '../shared/workbook.js';
 
 // Guards against one oversized document blowing out the prompt. The agent has
 // its own context limit, so sending more is wasted effort either way.
@@ -28,6 +30,42 @@ async function extractPdf(buffer) {
   } finally {
     await parser.destroy();
   }
+}
+
+/** A cell's plain value: formulas give their result, rich text its text. */
+function cellValue(v) {
+  if (v === null || v === undefined) return null;
+  if (v instanceof Date) return v.toISOString().slice(0, 10);
+  if (typeof v === 'object') {
+    if ('result' in v) return cellValue(v.result);
+    if (Array.isArray(v.richText)) return v.richText.map((t) => t.text).join('');
+    if ('text' in v) return cellValue(v.text);
+    return null;
+  }
+  return v;
+}
+
+/** An .xlsx/.xlsm workbook as a plain grid: { file, sheets: [{ name, rows }] }. */
+async function readXlsx(buffer, name) {
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(buffer);
+  const sheets = [];
+  wb.eachSheet((ws) => {
+    if (ws.state && ws.state !== 'visible') return;
+    const rows = [];
+    // Formula cells are the client's own calculations; they are never filled.
+    const formulas = [];
+    ws.eachRow({ includeEmpty: true }, (row, r) => {
+      const out = [];
+      row.eachCell({ includeEmpty: true }, (cell, c) => {
+        out[c - 1] = cellValue(cell.value);
+        if (cell.formula || cell.sharedFormula) formulas.push(`${r}:${c}`);
+      });
+      rows[r - 1] = out;
+    });
+    sheets.push({ name: ws.name, rows: Array.from(rows, (r) => r ?? []), formulas });
+  });
+  return { file: name, sheets };
 }
 
 async function extractDocx(buffer) {
@@ -61,15 +99,27 @@ export async function extractFileText(file) {
   const lower = name.toLowerCase();
   const isPdf = type.includes('pdf') || lower.endsWith('.pdf');
   const isDocx = type.includes('wordprocessingml') || lower.endsWith('.docx');
-  const isPlain = /\.(txt|md|csv)$/.test(lower) || type.startsWith('text/');
+  const isXlsx = /\.(xlsx|xlsm)$/.test(lower) || type.includes('spreadsheetml');
+  const isCsv = lower.endsWith('.csv') || type === 'text/csv';
+  const isPlain = /\.(txt|md)$/.test(lower) || (type.startsWith('text/') && !isCsv);
+
+  if (lower.endsWith('.xls') && !isXlsx) {
+    return { name, text: '', chars: 0, error: 'Old .xls workbooks are not supported. Save it as .xlsx and upload again.' };
+  }
 
   try {
     let text;
-    if (isPdf) text = await extractPdf(buffer);
+    let workbook = null;
+    if (isXlsx || isCsv) {
+      workbook = isXlsx
+        ? await readXlsx(buffer, name)
+        : { file: name, sheets: [{ name: name.replace(/\.csv$/i, ''), rows: parseCsv(buffer.toString('utf8')) }] };
+      text = workbookToText(workbook);
+    } else if (isPdf) text = await extractPdf(buffer);
     else if (isDocx) text = await extractDocx(buffer);
     else if (isPlain) text = buffer.toString('utf8');
     else {
-      return { name, text: '', chars: 0, error: `Unsupported file type. Use PDF, DOCX, TXT, MD or CSV.` };
+      return { name, text: '', chars: 0, error: `Unsupported file type. Use PDF, DOCX, XLSX, CSV, TXT or MD.` };
     }
 
     const trimmed = truncate(text, name);
@@ -82,7 +132,7 @@ export async function extractFileText(file) {
         error: 'No text found. If this is a scanned document it needs OCR first.',
       };
     }
-    return { name, text: trimmed, chars: trimmed.length };
+    return { name, text: trimmed, chars: trimmed.length, ...(workbook ? { workbook } : {}) };
   } catch (err) {
     return { name, text: '', chars: 0, error: `Could not read the file: ${err.message}` };
   }
@@ -102,8 +152,32 @@ export async function buildPromptFromUpload({ notes = '', files = [] }) {
   }
 
   for (const file of extracted) {
-    if (file.text) sections.push(`## Document: ${file.name}\n\n${file.text}`);
+    if (!file.text) continue;
+    if (file.workbook) {
+      sections.push(
+        `## Workbook: ${file.name}\n\nEach sheet is a table. "Row" is the Excel row number; the column letters are Excel columns.\n\n${file.text}`
+      );
+    } else {
+      sections.push(`## Document: ${file.name}\n\n${file.text}`);
+    }
   }
 
-  return { message: sections.join('\n\n---\n\n'), extracted };
+  // Structured fields from any workbooks, for the agents to read directly.
+  const books = extracted.filter((f) => f.workbook).map((f) => f.workbook);
+  const workbook = books.length ? profileWorkbooks(books) : null;
+  if (workbook) {
+    const json = JSON.stringify(workbook, null, 2);
+    sections.push(
+      '## Client workbook profile (structured)\n\n' +
+        "Fields read from the client's workbook(s). Row numbers are Excel rows; use them when filling the client's pricing, SLA or transition templates.\n\n" +
+        '```json\n' + json + '\n```'
+    );
+  }
+
+  // The parsed grids stay server-side; only the profile goes back to the app.
+  return {
+    message: sections.join('\n\n---\n\n'),
+    extracted: extracted.map(({ workbook: _grid, ...f }) => f),
+    workbook,
+  };
 }

@@ -1120,6 +1120,7 @@ export default function TriageDashboard({ decision: decisionProp }) {
           triage: current?.triage ?? live,
           editedFields: (current?.triageEdits ?? edits).filter((p) => p !== 'team_intel'),
           overrideRationale,
+          workbook: current?.workbook ?? null,
           onEvent,
         });
 

@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import { startIntake, extractStructuredOutput } from '../services/orchestrationAPI.js';
 import { useRuns } from '../runs/RunsProvider.jsx';
 import { saveDealFromTriage } from '../data/dealStore.js';
+import { saveDealFiles } from '../data/fileStore.js';
 
 /**
  * The app always generates the deal id. The agent's deal_id is model-invented
@@ -43,6 +44,10 @@ export default function IntakePortal() {
     const runNotes = notes;
     const runFiles = [...files];
     const names = runFiles.map((f) => f.name);
+    const dealId = makeDealId();
+    // The client's own workbook is kept so the pricing response can be written
+    // back into it later (see data/pricingWorkbook.js).
+    saveDealFiles(dealId, runFiles);
 
     startRun({
       kind: 'triage',
@@ -53,11 +58,15 @@ export default function IntakePortal() {
       detail: `Evaluating ${names.length ? `${names.length} document${names.length === 1 ? '' : 's'}` : 'your notes'} with the Triage agents.`,
       task: async (onEvent) => {
         const fileIssues = [];
+        let workbook = null;
         const events = await startIntake({
           notes: runNotes,
           files: runFiles,
           onEvent: (event) => {
-            if (event.type === 'FILES_EXTRACTED') fileIssues.push(...event.files.filter((f) => f.error));
+            if (event.type === 'FILES_EXTRACTED') {
+              fileIssues.push(...event.files.filter((f) => f.error));
+              workbook = event.workbook ?? null;
+            }
             onEvent(event);
           },
         });
@@ -65,7 +74,6 @@ export default function IntakePortal() {
         const structured = extractStructuredOutput(events);
         if (!structured) throw new Error('The orchestration finished without returning a result.');
 
-        const dealId = makeDealId();
         // shapes/failedNodes travel with the deal so the Triage window can say
         // why a field is empty instead of quietly falling back to seed data.
         const runInfo = {
@@ -74,6 +82,8 @@ export default function IntakePortal() {
           shapes: structured.shapes,
           failedNodes: structured.failedNodes,
           dataKeys: Object.keys(structured.data),
+          // Structured fields from the client's workbook, if one was uploaded.
+          workbook,
         };
         // Saved before anything opens it, so the deal reaches the dashboard and
         // survives a refresh of the Triage window.
@@ -115,12 +125,15 @@ export default function IntakePortal() {
           <path strokeLinecap="round" strokeLinejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5m-13.5-9L12 3m0 0l4.5 4.5M12 3v13.5" />
         </svg>
         <p className="mt-4 font-medium text-slate-700">Drag &amp; drop RFP files here</p>
-        <p className="text-sm text-slate-500">or click to browse (PDF, DOCX, XLSX)</p>
+        <p className="text-sm text-slate-500">or click to browse (PDF, DOCX, XLSX, CSV)</p>
+        <p className="mt-1 text-xs text-slate-400">
+          Include the client&apos;s pricing or volume workbook if there is one: its sheets, volumes, SLA and transition templates are read too.
+        </p>
         <input
           ref={inputRef}
           type="file"
           multiple
-          accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt"
+          accept=".pdf,.docx,.xlsx,.xlsm,.csv,.txt,.md"
           className="hidden"
           onChange={(e) => addFiles(e.target.files)}
         />

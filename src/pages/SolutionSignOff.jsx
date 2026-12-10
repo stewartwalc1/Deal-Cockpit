@@ -20,6 +20,9 @@ import {
 } from '../components/SignoffDetail.jsx';
 import EditableText from '../components/EditableText.jsx';
 import { linkify } from '../utils/formatters.jsx';
+import { buildClientTemplates } from '../data/clientTemplates.js';
+import { ClientTemplateCard, VolumeSizingCard } from '../components/ClientTemplates.jsx';
+import { downloadPricingWorkbook } from '../data/pricingWorkbook.js';
 
 const cardClass = 'rounded-xl border border-slate-200 bg-white p-6 shadow-sm';
 const TIER_COLORS = ['bg-brand-700', 'bg-brand-500', 'bg-sky-400', 'bg-sky-300', 'bg-slate-400'];
@@ -421,7 +424,13 @@ export default function SolutionSignOff() {
   const sv = stored?.strategyView?.deliveryModel;
   const strategyModel = sv ? (sv.override ? sv.manual : sv.ai) : null;
 
-  const [view, setView] = useState(() => stored?.signoffView ?? buildSignoffView(output, strategyModel));
+  // The client's workbook (read at intake) gives the pricing, SLA and
+  // transition templates and the volumes staffing is sized from.
+  const workbook = stored?.workbook ?? null;
+  const [view, setView] = useState(() => {
+    const v = stored?.signoffView ?? buildSignoffView(output, strategyModel);
+    return v.templates ? v : { ...v, templates: buildClientTemplates(output, workbook) };
+  });
 
   // Persist edits, but not the first render (see StrategyViewer for why).
   const touched = useRef(false);
@@ -432,6 +441,32 @@ export default function SolutionSignOff() {
   const update = (field, section) => (value) => {
     touched.current = true;
     setView((v) => ({ ...v, [field]: value, sources: section ? { ...v.sources, [section]: 'edited' } : v.sources }));
+  };
+
+  const updateTemplate = (part) => (value) => {
+    touched.current = true;
+    setView((v) => ({
+      ...v,
+      templates: { ...v.templates, [part]: value, sources: { ...v.templates.sources, [part]: 'edited' } },
+    }));
+  };
+
+  // --- The filled-in client pricing workbook (dollar figures live here, not in the deck).
+  const [workbookState, setWorkbookState] = useState(null);
+  const downloadWorkbook = async () => {
+    setWorkbookState({ busy: true });
+    try {
+      const r = await downloadPricingWorkbook({ dealId, dealName, view, detail: readSignoffDetail(output) });
+      setWorkbookState({
+        note:
+          r.mode === 'client-file'
+            ? `Filled ${r.written} cell${r.written === 1 ? '' : 's'} in the client's workbook and added a GEP Response Summary sheet.`
+            : 'No client workbook was kept for this deal, so a new workbook was built with the same sections.',
+      });
+    } catch (e) {
+      console.error(e);
+      setWorkbookState({ error: `Could not build the workbook: ${e.message}` });
+    }
   };
 
   const missing = output ? missingSignoffKeys(output) : [];
@@ -555,6 +590,14 @@ export default function SolutionSignOff() {
         <span className="text-sm font-medium text-brand-100">Delivery Model:</span>
         <span className="rounded-full bg-blue-500/20 px-3 py-1 text-sm font-semibold ring-1 ring-blue-300/50">{view.deliveryModel}</span>
         {view.sources.deliveryModel !== 'live' && <SourceChip source={view.sources.deliveryModel} />}
+        {view.templates?.operatingHours && (
+          <span className="text-sm text-brand-100">
+            <span className="font-medium">Client operating hours:</span> {view.templates.operatingHours}
+          </span>
+        )}
+        {view.templates?.hasWorkbook && (
+          <span className="ml-auto text-xs text-brand-200">Client workbook: {view.templates.sourceFiles.join(', ')}</span>
+        )}
       </div>
 
       {(view.summary || output) && (
@@ -589,7 +632,68 @@ export default function SolutionSignOff() {
         </SectionCard>
       </div>
 
+      {view.templates && output && (
+        <VolumeSizingCard
+          templates={view.templates}
+          approvedFte={totalFte(view.staffing)}
+          source={view.templates.sources.sizing}
+          onChange={updateTemplate('sizing')}
+        />
+      )}
+
+      <ClientTemplateCard
+        label="Section C2 · Client Pricing Template"
+        title="Pricing Lines (as the client laid them out)"
+        template={view.templates?.pricing}
+        source={view.templates?.sources.pricing}
+        onChange={updateTemplate('pricing')}
+        emptyNote="The Sign-Off agent did not fill the client's pricing lines yet. Enter prices here, or regenerate once the orchestration returns client_pricing_lines."
+      />
+
       <PricingCard pricing={detail?.pricing} />
+
+      {view.templates?.pricing || view.templates?.hasWorkbook || output ? (
+        <div className="flex flex-wrap items-center gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-5 py-4 print:hidden">
+          <div className="min-w-0 flex-1">
+            <p className="font-semibold text-emerald-900">Client Pricing Workbook</p>
+            <p className="text-sm text-emerald-800">
+              {view.templates?.pricing?.fromClient
+                ? "GEP's prices, SLA answers and transition plan written into the client's own workbook, plus a summary sheet."
+                : 'Pricing, SLA, transition, staffing and commercials as a workbook.'}{' '}
+              Dollar figures go here, not in the deck.
+              {pending.length > 0 && ` Marked DRAFT until all ${view.approvals.length} approvals are recorded.`}
+            </p>
+            {workbookState?.note && <p className="mt-1 text-xs text-emerald-700">{workbookState.note}</p>}
+            {workbookState?.error && <p className="mt-1 text-xs text-rose-700">{workbookState.error}</p>}
+          </div>
+          <button
+            type="button"
+            onClick={downloadWorkbook}
+            disabled={workbookState?.busy}
+            className="rounded-lg bg-emerald-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-emerald-700 disabled:opacity-60"
+          >
+            {workbookState?.busy ? 'Building workbook…' : 'Download Pricing Workbook (.xlsx)'}
+          </button>
+        </div>
+      ) : null}
+
+      <ClientTemplateCard
+        label="Client SLA Template"
+        title="Service Levels (client's columns)"
+        template={view.templates?.sla}
+        source={view.templates?.sources.sla}
+        onChange={updateTemplate('sla')}
+        emptyNote="Not yet answered by the Sign-Off agent. Fill GEP's responses here."
+      />
+
+      <ClientTemplateCard
+        label="Client Transition Template"
+        title="Transition Plan (client's rows)"
+        template={view.templates?.transition}
+        source={view.templates?.sources.transition}
+        onChange={updateTemplate('transition')}
+        emptyNote="Not yet answered by the Sign-Off agent. Fill GEP's plan here."
+      />
 
       {(detail?.resource || detail?.transition) && (
         <DetailSection title="Staffing &amp; Transition Approach">

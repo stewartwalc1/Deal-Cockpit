@@ -532,6 +532,7 @@ export default function StrategyViewer() {
           strategy,
           editedSections,
           triage,
+          workbook: current?.workbook ?? null,
           onEvent,
         });
         const structured = extractStructuredOutput(events);

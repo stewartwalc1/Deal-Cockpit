@@ -262,7 +262,7 @@ export async function startIntake({ notes = '', files = [], onEvent, agent } = {
  * @param {string} [args.overrideRationale] set when a NO_BID is overridden
  * @param {(event: object) => void} [args.onEvent]
  */
-export async function startStrategy({ deal, triage, editedFields = [], overrideRationale, onEvent }) {
+export async function startStrategy({ deal, triage, editedFields = [], overrideRationale, workbook = null, onEvent }) {
   const payload = {
     request: 'Generate the strategy dossier for this opportunity from the reviewed triage below.',
     deal_id: deal.id,
@@ -272,6 +272,8 @@ export async function startStrategy({ deal, triage, editedFields = [], overrideR
     ...(overrideRationale ? { executive_override_rationale: overrideRationale } : {}),
     team_edited_fields: editedFields,
     team_intel: triage?.team_intel ?? null,
+    // Structured fields from the client's workbook (null when the RFP had none).
+    client_workbook: workbook,
     triage,
   };
 
@@ -291,7 +293,7 @@ export async function startStrategy({ deal, triage, editedFields = [], overrideR
  * @param {object} [args.triage]       the reviewed triage, for scope and commercial detail
  * @param {(event: object) => void} [args.onEvent]
  */
-export async function startSignoff({ deal, strategy, editedSections = [], triage, onEvent }) {
+export async function startSignoff({ deal, strategy, editedSections = [], triage, workbook = null, onEvent }) {
   const payload = {
     request: 'Build the solution sign-off package (resource structure, implementation plan and commercials) for this opportunity from the reviewed strategy below.',
     deal_id: deal.id,
@@ -300,6 +302,12 @@ export async function startSignoff({ deal, strategy, editedSections = [], triage
     deal_viability_score: deal.score,
     team_edited_sections: editedSections,
     team_intel: triage?.team_intel ?? null,
+    // The client's workbook profile, when the RFP had one: size staffing from
+    // its volumes per service line, and mirror its pricing lines, SLA columns
+    // and transition rows (see docs/workbook-and-pricing.md). Null means no
+    // workbook: size from estimates and say so.
+    client_workbook: workbook,
+    staffing_basis: workbook?.volumes?.length ? 'client_volumes' : 'estimate',
     strategy,
     triage: triage ?? null,
   };

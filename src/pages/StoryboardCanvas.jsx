@@ -4,6 +4,7 @@ import { DragDropContext, Draggable, Droppable } from '@hello-pangea/dnd';
 import { getDeal, saveStageView, saveStageResult } from '../data/dealStore.js';
 import { buildStoryboardView, missingStoryboardKeys, readBrief, readStoryboardQuality, storyboardForHandoff } from '../data/storyboard.js';
 import { buildSignoffView, signoffForHandoff } from '../data/signoff.js';
+import { buildClientTemplates } from '../data/clientTemplates.js';
 import { buildStrategyView, strategyForHandoff } from '../data/strategy.js';
 import { extractStructuredOutput } from '../services/orchestrationAPI.js';
 import { startDelivery } from '../services/deliveryAPI.js';
@@ -457,7 +458,8 @@ export default function StoryboardCanvas() {
     let solutionPackage = null;
     let storyboardBrief = brief;
     if (current?.signoff) {
-      const sv = current.signoffView ?? buildSignoffView(current.signoff);
+      const base = current.signoffView ?? buildSignoffView(current.signoff);
+      const sv = base.templates ? base : { ...base, templates: buildClientTemplates(current.signoff, current.workbook ?? null) };
       const handoff = signoffForHandoff(sv, current.signoff);
       solutionPackage = handoff.solutionPackage;
       storyboardBrief = handoff.storyboardBrief ?? brief;

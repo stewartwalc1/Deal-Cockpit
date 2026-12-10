@@ -4,6 +4,9 @@ import { getDeal, saveStageView } from '../data/dealStore.js';
 import { buildDeliveryView, DELIVERY_VIEW_VERSION, missingDeliveryKeys, readFiles } from '../data/delivery.js';
 import { downloadBlueprintDocx, downloadDeckPptx } from '../data/deliveryExport.js';
 import { buildStoryboardView } from '../data/storyboard.js';
+import { buildSignoffView, readSignoffDetail } from '../data/signoff.js';
+import { buildClientTemplates } from '../data/clientTemplates.js';
+import { downloadPricingWorkbook } from '../data/pricingWorkbook.js';
 import EditableText from '../components/EditableText.jsx';
 import { linkify } from '../utils/formatters.jsx';
 
@@ -471,6 +474,23 @@ export default function DeliveryDashboard() {
     setTimeout(() => setCopied(false), 1500);
   };
 
+  // Dollar amounts on slides: they belong in the pricing workbook instead.
+  const dollarSlides = view.slides
+    .map((s, i) => {
+      const t = [s.title, s.subtitle, ...(s.bullets ?? []), s.callout?.value, s.callout?.label].join(' ');
+      return { n: i + 1, amounts: t.match(/\$\s?\d[\d,.]*\s?(?:[KMB]|million|billion)?/gi) ?? [] };
+    })
+    .filter((s) => s.amounts.length);
+
+  const [workbookNote, setWorkbookNote] = useState(null);
+  const downloadWorkbook = () =>
+    build('workbook', async () => {
+      const base = stored.signoffView ?? buildSignoffView(stored.signoff);
+      const signoffView = base.templates ? base : { ...base, templates: buildClientTemplates(stored.signoff, stored.workbook ?? null) };
+      const r = await downloadPricingWorkbook({ dealId, dealName, view: signoffView, detail: readSignoffDetail(stored.signoff) });
+      setWorkbookNote(r.mode === 'client-file' ? `Filled ${r.written} cells in the client's workbook.` : 'Built a new workbook (no client workbook was kept for this deal).');
+    });
+
   const downloadRun = () =>
     saveFile(
       `${dealId}-delivery-run.json`,
@@ -594,7 +614,31 @@ export default function DeliveryDashboard() {
         {!deckFile && (
           <p className="mt-2 text-center text-xs text-slate-500">Built from the slides above, with your edits and the speaker notes.</p>
         )}
+        {dollarSlides.length > 0 && (
+          <div role="alert" className="mt-4 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+            <span className="font-semibold">Dollar figures belong in the pricing workbook, not the deck.</span> Slide
+            {dollarSlides.length === 1 ? '' : 's'} {dollarSlides.map((s) => s.n).join(', ')} show{dollarSlides.length === 1 ? 's' : ''}{' '}
+            {[...new Set(dollarSlides.flatMap((s) => s.amounts))].slice(0, 6).join(', ')}. Edit the text above, or regenerate once the
+            orchestration follows the pricing policy.
+          </div>
+        )}
       </section>
+
+      {stored?.signoff && (
+        <section className="flex flex-wrap items-center gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-5 py-4 print:hidden">
+          <div className="min-w-0 flex-1">
+            <h3 className="text-lg font-semibold text-emerald-900">Client Pricing Workbook</h3>
+            <p className="text-sm text-emerald-800">
+              The prices, SLA answers, transition plan, staffing and commercials from the approved Sign-Off
+              {stored.workbook?.pricing_template ? ", written into the client's own workbook" : ''}.
+            </p>
+            {workbookNote && <p className="mt-1 text-xs text-emerald-700">{workbookNote}</p>}
+          </div>
+          <button type="button" onClick={downloadWorkbook} disabled={!!building} className={`${primaryBtn} bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60`}>
+            <DownloadIcon /> {building === 'workbook' ? 'Building workbook…' : 'Download Pricing Workbook (.xlsx)'}
+          </button>
+        </section>
+      )}
 
       {(view.coverLetter || view.responsePlan?.workstreams?.length > 0 || view.openItems?.length > 0) && (
         <section className="grid gap-6 lg:grid-cols-2">

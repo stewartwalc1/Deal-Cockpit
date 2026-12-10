@@ -260,10 +260,12 @@ async function handleOrchestrateStream(req, res) {
   // since the runtime's interface takes a message string.
   let message = payload.message;
   let extracted = [];
+  let workbook = null;
   if (Array.isArray(payload.files) && payload.files.length > 0) {
     const built = await buildPromptFromUpload({ notes: payload.notes ?? payload.message ?? '', files: payload.files });
     message = built.message;
     extracted = built.extracted;
+    workbook = built.workbook;
   } else if (typeof payload.notes === 'string' && !message) {
     message = payload.notes;
   }
@@ -307,7 +309,9 @@ async function handleOrchestrateStream(req, res) {
   // so a failed or empty document surfaces immediately rather than silently.
   if (extracted.length > 0) {
     const summary = extracted.map(({ name, chars, error }) => ({ name, chars, error }));
-    res.write(`event: FILES_EXTRACTED\ndata: ${JSON.stringify({ type: 'FILES_EXTRACTED', files: summary })}\n\n`);
+    // The workbook profile (volumes, pricing lines, SLA/transition templates)
+    // goes back too, so the app can keep it with the deal.
+    res.write(`event: FILES_EXTRACTED\ndata: ${JSON.stringify({ type: 'FILES_EXTRACTED', files: summary, workbook })}\n\n`);
   }
 
   const reader = upstream.body.getReader();

@@ -6,6 +6,7 @@
 // sample copy. See docs/signoff-agent-schema.md for the shape it asks for.
 
 import { clean } from './companyIntel.js';
+import { templatesForHandoff } from './clientTemplates.js';
 
 export const SIGNOFF_SCHEMA_KEYS = ['delivery_model', 'extended.executive_summary', 'staffing', 'milestones', 'commercials'];
 
@@ -429,6 +430,11 @@ export function signoffForHandoff(view, output) {
     client_dependencies: view.dependencies ?? [],
     approvals: view.approvals.map(({ role, status, by, at }) => ({ role, status, approved_by: by || null, decided_at: at })),
   };
+  // Staffing sized per service line, and the client's SLA and transition rows
+  // as answered. Line pricing is left out on purpose: dollar figures go in the
+  // client pricing workbook, not the storyboard or deck.
+  const { client_pricing_lines: _pricing, ...templates } = templatesForHandoff(view.templates);
+  Object.assign(approved, templates);
   if (ext.readiness) approved.readiness = ext.readiness;
   if (ext.sla_kpis) approved.sla_kpis = ext.sla_kpis;
   if (ext.governance) approved.governance = ext.governance;
@@ -487,6 +493,7 @@ export function signoffForHandoff(view, output) {
           client_dependencies: view.dependencies ?? ext.client_dependencies,
           clarification_questions: view.questions ?? ext.clarification_questions,
         },
+        ...templates,
         storyboard_brief: storyboardBrief,
         team_edited_sections: editedSections,
       }

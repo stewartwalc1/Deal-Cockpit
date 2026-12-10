@@ -1,0 +1,187 @@
+// Sign-Off sections built on the client's workbook: staffing sized from their
+// volumes, and their own pricing, SLA and transition templates with GEP's
+// answers in the columns the client left blank.
+
+import { resize, sizedTotal } from '../data/clientTemplates.js';
+
+const card = 'rounded-xl border border-slate-200 bg-white p-5 shadow-sm';
+const cellInput =
+  'w-full min-w-24 rounded border border-transparent bg-transparent px-1.5 py-1 text-sm text-slate-900 hover:border-slate-300 focus:border-brand-500 focus:bg-white focus:outline-none focus:ring-1 focus:ring-brand-500';
+
+const fmtNum = (v) => (typeof v === 'number' ? v.toLocaleString('en-US', { maximumFractionDigits: 2 }) : v ?? '');
+const isMoneyCol = (c) => /price|rate|cost|fee|amount|\$|usd|charge|total/i.test(c);
+const fmtCell = (c, v) => {
+  if (v === null || v === undefined || v === '') return '';
+  const n = typeof v === 'number' ? v : null;
+  if (n !== null && isMoneyCol(c)) return n.toLocaleString('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 2 });
+  return fmtNum(v);
+};
+
+function Chip({ tone, children }) {
+  const tones = {
+    live: 'bg-emerald-50 text-emerald-700 ring-emerald-200',
+    edited: 'bg-brand-50 text-brand-800 ring-brand-200',
+    workbook: 'bg-indigo-50 text-indigo-700 ring-indigo-200',
+    template: 'bg-amber-100 text-amber-800 ring-amber-300',
+    estimate: 'bg-orange-50 text-orange-800 ring-orange-300',
+  };
+  return <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ${tones[tone] ?? tones.template}`}>{children}</span>;
+}
+
+/** Staffing per service line: annual volume ÷ productivity per FTE. */
+export function VolumeSizingCard({ templates, approvedFte, source, onChange }) {
+  const sizing = templates.sizing;
+  const total = sizedTotal(sizing);
+  const delta = total !== null && approvedFte !== null ? Math.round((approvedFte - total) * 10) / 10 : null;
+  const edit = (i, field) => (e) =>
+    onChange({ ...sizing, rows: sizing.rows.map((r, j) => (j === i ? resize(r, field, e.target.value) : r)) });
+
+  return (
+    <section className={card}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">Section A2 · Sizing</p>
+          <h3 className="mt-1 text-lg font-semibold text-slate-900">Staffing Sized from Volumes</h3>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {sizing.basis === 'client_volumes' ? <Chip tone="workbook">Client volumes</Chip> : <Chip tone="estimate">Estimate: no client volumes</Chip>}
+          {source === 'live' && <Chip tone="live">From this run</Chip>}
+          {source === 'workbook' && <Chip tone="template">Sized here from the workbook</Chip>}
+          {source === 'edited' && <Chip tone="edited">Edited by team</Chip>}
+        </div>
+      </div>
+
+      {sizing.rows.length === 0 ? (
+        <p className="mt-3 rounded-lg bg-orange-50 px-4 py-3 text-sm text-orange-900">
+          The RFP came without volumes, so the resource structure above is an estimate. Ask the client for annual volumes per
+          service line (see Clarification Questions) to size it properly.
+        </p>
+      ) : (
+        <>
+          <p className="mt-1 text-sm text-slate-600">
+            FTE = annual volume ÷ annual units per FTE. Edit a volume or productivity figure to resize that line.
+          </p>
+          <div className="mt-3 overflow-x-auto">
+            <table className="min-w-full text-sm">
+              <thead className="text-left text-xs uppercase tracking-wider text-slate-500">
+                <tr>
+                  <th className="py-2 pr-3">Service line</th>
+                  <th className="py-2 pr-3 text-right">Annual volume</th>
+                  <th className="py-2 pr-3 text-right">Units / FTE / year</th>
+                  <th className="py-2 pr-3 text-right">FTE</th>
+                  <th className="py-2">Basis</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {sizing.rows.map((r, i) => (
+                  <tr key={`${r.serviceLine}-${i}`}>
+                    <td className="py-1.5 pr-3 font-medium text-slate-800">{r.serviceLine}</td>
+                    <td className="py-1.5 pr-3 text-right">
+                      <input aria-label={`${r.serviceLine} annual volume`} className={`${cellInput} text-right`} defaultValue={r.annualVolume ?? ''} onBlur={edit(i, 'annualVolume')} />
+                    </td>
+                    <td className="py-1.5 pr-3 text-right">
+                      <input aria-label={`${r.serviceLine} productivity`} className={`${cellInput} text-right`} defaultValue={r.productivity ?? ''} onBlur={edit(i, 'productivity')} />
+                    </td>
+                    <td className="py-1.5 pr-3 text-right font-semibold text-slate-900">{r.fte ?? '—'}</td>
+                    <td className="py-1.5 text-xs text-slate-500">
+                      {r.basis === 'estimate' ? 'Estimate' : 'Client volume'}
+                      {r.productivitySource === 'benchmark' && ' · benchmark productivity'}
+                      {r.productivitySource === 'team' && ' · team productivity'}
+                      {r.source && <span className="block truncate text-slate-400" title={r.source}>{r.source}</span>}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot className="border-t-2 border-slate-200 font-semibold">
+                <tr>
+                  <td className="py-2 pr-3">Total delivery FTE</td>
+                  <td />
+                  <td />
+                  <td className="py-2 pr-3 text-right">{total ?? '—'}</td>
+                  <td />
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+          {delta !== null && Math.abs(delta) >= 1 && (
+            <p className="mt-3 rounded-lg bg-amber-50 px-4 py-2 text-sm text-amber-900">
+              The resource structure has <span className="font-semibold">{approvedFte} FTE</span>, {Math.abs(delta)} {delta > 0 ? 'more' : 'fewer'} than
+              the {total} FTE these volumes need. Leadership, transition and coverage roles can explain some of the gap; check the rest
+              before approval.
+            </p>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+
+/** One of the client's templates, with GEP's answers in the columns they left blank. */
+export function ClientTemplateCard({ label, title, template, source, onChange, emptyNote }) {
+  if (!template) return null;
+  const answer = new Set(template.responseColumns);
+  const unanswered = template.rows.filter((r) => !r.isTotal && template.responseColumns.some((c) => (r.cells[c] ?? '') === '')).length;
+  const setCell = (key, col) => (e) => {
+    const raw = e.target.value;
+    const n = Number(raw.replace(/[$,\s]/g, ''));
+    const value = raw.trim() === '' ? null : Number.isFinite(n) && /^[\s$\d,.-]+$/.test(raw) ? n : raw;
+    onChange({ ...template, rows: template.rows.map((r) => (r.key === key ? { ...r, cells: { ...r.cells, [col]: value } } : r)) });
+  };
+
+  return (
+    <section className={card}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">{label}</p>
+          <h3 className="mt-1 text-lg font-semibold text-slate-900">{title}</h3>
+          {template.fromClient && (
+            <p className="text-xs text-slate-500">
+              Mirrors {template.file} → {template.sheet}. Shaded columns are the client&apos;s; the others are GEP&apos;s answers.
+            </p>
+          )}
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {source === 'live' && <Chip tone="live">Filled by this run</Chip>}
+          {source === 'template' && <Chip tone="template">Client template, not yet filled</Chip>}
+          {source === 'edited' && <Chip tone="edited">Edited by team</Chip>}
+          {unanswered > 0 && <Chip tone="estimate">{unanswered} row{unanswered === 1 ? '' : 's'} to complete</Chip>}
+        </div>
+      </div>
+      {source === 'template' && emptyNote && <p className="mt-2 text-sm text-amber-800">{emptyNote}</p>}
+      <div className="mt-3 overflow-x-auto rounded-lg border border-slate-200">
+        <table className="min-w-full divide-y divide-slate-200 text-sm">
+          <thead className="bg-slate-50 text-left text-xs font-semibold text-slate-600">
+            <tr>
+              {template.fromClient && <th className="px-2 py-2 text-slate-400">Row</th>}
+              {template.columns.map((c) => (
+                <th key={c} className={`px-2 py-2 ${answer.has(c) ? 'text-brand-700' : ''}`}>{c}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-100">
+            {template.rows.map((r) => (
+              <tr key={r.key} className={r.isTotal ? 'bg-slate-50 font-semibold' : ''}>
+                {template.fromClient && <td className="px-2 py-1 text-xs text-slate-400">{r.row}</td>}
+                {template.columns.map((c) =>
+                  answer.has(c) && !r.isTotal ? (
+                    <td key={c} className="px-1 py-0.5">
+                      <input
+                        aria-label={`${r.label} ${c}`}
+                        className={`${cellInput} ${(r.cells[c] ?? '') === '' ? 'bg-amber-50' : ''}`}
+                        defaultValue={fmtCell(c, r.cells[c])}
+                        onBlur={setCell(r.key, c)}
+                        placeholder="—"
+                      />
+                    </td>
+                  ) : (
+                    <td key={c} className="bg-slate-50/60 px-2 py-1 text-slate-600">{fmtCell(c, r.cells[c])}</td>
+                  )
+                )}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
