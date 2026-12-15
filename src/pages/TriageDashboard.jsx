@@ -1190,6 +1190,9 @@ export default function TriageDashboard({ decision: decisionProp }) {
   const reuploadRef = useRef(null);
   const triageRunning = activeRun('triage', dealId);
   const gaps = live ? listGaps(live, edits) : [];
+  // Only research gaps can be filled by running again: a field the RFP does
+  // not state stays empty however many times the same documents are read.
+  const researchGaps = gaps.filter((g) => gapSource(g) === 'research');
   const lastRerun = stored?.triageReruns?.at(-1) ?? null;
 
   const rerunTriage = async (pickedFiles) => {
@@ -1206,12 +1209,14 @@ export default function TriageDashboard({ decision: decisionProp }) {
       return;
     }
     const gapList = listGaps(current.triage, current.triageEdits ?? []);
+    const searchList = gapList.filter((g) => gapSource(g) === 'research');
     const secondPass = [
       notes,
       '## Second pass',
       'This is a second Triage run on the same opportunity. The first run could not find the fields below.',
+      'Fields the RFP documents do not state (timeline, contract value, term) should stay "Not found": do not estimate them.',
       'Search harder for these specifically (company filings, press releases, annual reports, the RFP documents). Leave a field as "Not found" only if it is truly unavailable.',
-      ...gapList.slice(0, 60).map((p) => `- ${pathLabel(p)} (${p})`),
+      ...searchList.slice(0, 60).map((p) => `- ${pathLabel(p)} (${p})`),
     ]
       .filter(Boolean)
       .join('\n');
@@ -1223,7 +1228,9 @@ export default function TriageDashboard({ decision: decisionProp }) {
       failTitle: 'Triage re-run could not be completed',
       doneLabel: 'Triage gaps filled',
       subject: deal.client,
-      detail: `Searching again for ${gapList.length} field${gapList.length === 1 ? '' : 's'} the first run could not find. Findings you already have are kept.`,
+      detail: searchList.length
+        ? `Searching again for ${searchList.length} field${searchList.length === 1 ? '' : 's'} the first run could not find. Findings you already have are kept.`
+        : 'Running Triage again. Findings you already have are kept.',
       task: async (onEvent) => {
         let workbook = null;
         const events = await startIntake({
@@ -1304,7 +1311,7 @@ export default function TriageDashboard({ decision: decisionProp }) {
                 className="rounded-lg border border-brand-300 bg-brand-50 px-4 py-2 text-sm font-semibold text-brand-800 shadow-sm hover:bg-brand-100 print:hidden"
                 title="Run Triage again and fill only the fields the first run could not find"
               >
-                {triageRunning ? 'Re-running Triage…' : gaps.length ? `Re-run to fill ${gaps.length} gap${gaps.length === 1 ? '' : 's'}` : 'Re-run Triage'}
+                {triageRunning ? 'Re-running Triage…' : researchGaps.length ? `Re-run to fill ${researchGaps.length} gap${researchGaps.length === 1 ? '' : 's'}` : 'Re-run Triage'}
               </button>
               {gaps.length > 0 && <GapList gaps={gaps} />}
               <input
@@ -1525,12 +1532,12 @@ function GapList({ gaps }) {
   return (
     <div className="relative print:hidden">
       <button type="button" onClick={() => setOpen((o) => !o)} className="text-xs font-medium text-brand-700 hover:underline" aria-expanded={open}>
-        {open ? 'Hide gaps' : 'Which gaps?'}
+        {open ? 'Hide' : research.length ? 'Which gaps?' : `${docs.length} not stated in the RFP`}
       </button>
       {open && (
         <div className="absolute left-0 z-20 mt-2 w-80 rounded-lg border border-slate-200 bg-white p-3 text-xs shadow-lg">
           {group('From web research', 'A second pass often finds these.', research)}
-          {group('From the RFP documents', 'Only filled if the documents state it; ask the client if not.', docs)}
+          {group('Not stated in the RFP', 'A re-run will not find these. Ask the client, or add them to the clarification questions.', docs)}
         </div>
       )}
     </div>
