@@ -13,4 +13,4 @@ probe-output.json
 intake-probe-output.json
 
 # Local database (deals, client files): never commit.
-data/
+/data/
