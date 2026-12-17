@@ -9,9 +9,13 @@
 // Azure Function later.
 
 import { createServer } from 'node:http';
+import { pathToFileURL } from 'node:url';
 import { getToken, getModelToken, getModelEndpoint, getSecret, KEY_VAULT_URI, SECRET_NAMES } from './credential.js';
 import { invokeAgent, streamAgent, QISTUDIO_CONFIG } from './qistudio.js';
 import { buildPromptFromUpload } from './extract.js';
+import { openDb } from './db.js';
+import { createAuth } from './auth.js';
+import { createRoutes } from './routes.js';
 
 const PORT = Number(process.env.PORT ?? 5174);
 
@@ -387,31 +391,70 @@ async function handleHealth(req, res) {
 
 // --- Server ------------------------------------------------------------------
 
-const server = createServer(async (req, res) => {
-  const { pathname } = new URL(req.url, `http://localhost:${PORT}`);
+/**
+ * Build the API server. Tests pass their own database; `npm run dev:api`
+ * opens DATABASE_FILE.
+ *
+ * @param {object} [opts]
+ * @param {object} [opts.db]   openDb() result
+ * @param {object} [opts.env]
+ */
+export function createApiServer({ db = openDb(), env = process.env } = {}) {
+  const auth = createAuth({ db, env });
+  const routes = createRoutes({ db, auth, readJsonBody, sendJson });
 
-  try {
-    if (req.method === 'GET' && pathname === '/api/health') return await handleHealth(req, res);
-    if (req.method === 'POST' && pathname === '/api/chat') return await handleChat(req, res);
-    if (req.method === 'POST' && pathname === '/api/orchestrate') return await handleOrchestrate(req, res);
-    if (req.method === 'POST' && pathname === '/api/orchestrate/stream') return await handleOrchestrateStream(req, res);
-    return sendJson(res, 404, { error: `No route for ${req.method} ${pathname}` });
-  } catch (err) {
-    console.error('[api] unhandled error:', err);
-    if (!res.headersSent) {
-      return sendJson(res, 500, { error: err.message ?? 'Internal server error' });
+  // Routes that existed before sign-in; they now need a signed-in user too.
+  const protectedRoutes = {
+    'POST /api/chat': handleChat,
+    'POST /api/orchestrate': handleOrchestrate,
+    'POST /api/orchestrate/stream': handleOrchestrateStream,
+  };
+
+  const server = createServer(async (req, res) => {
+    const url = new URL(req.url, 'http://localhost');
+    const { pathname } = url;
+
+    try {
+      // Open routes: health, and the dev sign-in itself.
+      if (req.method === 'GET' && pathname === '/api/health') return await handleHealth(req, res);
+      if (req.method === 'GET' && pathname === '/api/dev/login') return auth.devLogin(req, res, url);
+      if (req.method === 'GET' && pathname === '/api/dev/users') return auth.devUsers(req, res);
+      if (req.method === 'POST' && pathname === '/api/dev/logout') return auth.devLogout(req, res);
+
+      const handler = protectedRoutes[`${req.method} ${pathname}`];
+      if (handler) {
+        if (!auth.requireUser(req, res)) return;
+        return await handler(req, res);
+      }
+      if (await routes(req, res, url)) return;
+      // Unknown paths still need sign-in, so they cannot be used to probe.
+      if (!auth.requireUser(req, res)) return;
+      return sendJson(res, 404, { error: `No route for ${req.method} ${pathname}` });
+    } catch (err) {
+      console.error('[api] unhandled error:', err);
+      if (!res.headersSent) {
+        return sendJson(res, 500, { error: err.message ?? 'Internal server error' });
+      }
+      res.end();
     }
-    res.end();
-  }
-});
+  });
+  server.on('close', () => db.close());
+  return Object.assign(server, { auth, db });
+}
 
-server.listen(PORT, () => {
-  console.log(`[api] listening on http://localhost:${PORT}`);
-  if (MOCK_MODEL) {
-    console.log('[api] *** MOCK MODE *** returning canned responses, no Azure calls, no credential needed.');
-  }
-  console.log(`[api] endpoint: ${OPENAI_HOST_OVERRIDE || `from Key Vault secret "${SECRET_NAMES.endpoint}"`}`);
-  console.log(`[api] model auth: ${MODEL_AUTH}`);
-  console.log(`[api] deployments: full=${DEPLOYMENTS.full} mini=${DEPLOYMENTS.mini}`);
-  console.log('[api] GET /api/health to verify authentication');
-});
+// Started directly (npm run dev:api), not imported by a test.
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const server = createApiServer();
+  server.listen(PORT, () => {
+    console.log(`[api] listening on http://localhost:${PORT}`);
+    if (MOCK_MODEL) {
+      console.log('[api] *** MOCK MODE *** returning canned responses, no Azure calls, no credential needed.');
+    }
+    console.log(`[api] endpoint: ${OPENAI_HOST_OVERRIDE || `from Key Vault secret "${SECRET_NAMES.endpoint}"`}`);
+    console.log(`[api] model auth: ${MODEL_AUTH}`);
+    console.log(`[api] deployments: full=${DEPLOYMENTS.full} mini=${DEPLOYMENTS.mini}`);
+    console.log(`[api] Qi Studio token: ${QISTUDIO_CONFIG.tokenSource}`);
+    console.log(`[api] sign-in: ${server.auth.enabled ? 'dev sign-in (DEV_AUTH=on)' : 'OFF - set DEV_AUTH=on to sign in locally'}`);
+    console.log('[api] GET /api/health to verify authentication');
+  });
+}

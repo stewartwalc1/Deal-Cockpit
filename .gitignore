@@ -11,3 +11,6 @@ dist
 # Probe output may contain client data - keep it out of git.
 probe-output.json
 intake-probe-output.json
+
+# Local database (deals, client files): never commit.
+data/

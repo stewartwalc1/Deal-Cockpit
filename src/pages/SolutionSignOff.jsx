@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
-import { getDeal, saveStageView, saveStageResult } from '../data/dealStore.js';
+import { dealMeta, decideApproval, useDealStore, getApprovals, getDeal, saveStageView, saveStageResult, setApprovers } from '../data/dealStore.js';
+import { currentUser, searchUsers } from '../data/session.js';
 import { buildSignoffView, leverSummary, withoutSamples, missingSignoffKeys, signoffDetailFor, signoffForHandoff, totalFte } from '../data/signoff.js';
 import { buildStrategyView, strategyForHandoff } from '../data/strategy.js';
 import { extractStructuredOutput, startSignoff } from '../services/orchestrationAPI.js';
@@ -304,18 +305,122 @@ const APPROVAL_TONE = {
   pending: ['border-amber-200 bg-amber-50', 'text-amber-700'],
 };
 
-/** Approvals are recorded by the team; the agent only suggests who must approve. */
-function ApprovalPanel({ approvals, onChange, adjusted }) {
+/**
+ * The view's approvals with the recorded decisions from the server, matched
+ * by role. The server is the record of who approved and when.
+ */
+function withServerApprovals(approvals, rows) {
+  return approvals.map((a) => {
+    const r = rows.find((x) => x.role === a.role);
+    if (!r) return { ...a, status: 'pending', by: '', at: null, reopened: false, assigneeId: null, assignee: '' };
+    return {
+      ...a,
+      approvalId: r.id,
+      status: r.status,
+      by: r.decided_by_name ?? '',
+      at: r.decided_at,
+      reopened: Boolean(r.reopened),
+      assigneeId: r.assignee_id,
+      assignee: r.assignee_name ?? '',
+    };
+  });
+}
+
+/** Typeahead over /api/users to choose an approver. */
+function ApproverPicker({ value, onPick }) {
+  const [q, setQ] = useState('');
+  const [open, setOpen] = useState(false);
+  const [results, setResults] = useState([]);
+  useEffect(() => {
+    if (!open) return undefined;
+    let live = true;
+    const t = setTimeout(() => {
+      searchUsers(q)
+        .then((u) => live && setResults(u))
+        .catch(() => live && setResults([]));
+    }, 150);
+    return () => {
+      live = false;
+      clearTimeout(t);
+    };
+  }, [q, open]);
+  return (
+    <div className="relative mt-2">
+      <input
+        type="text"
+        value={open ? q : value}
+        placeholder="Assign approver…"
+        onFocus={() => {
+          setQ('');
+          setOpen(true);
+        }}
+        onBlur={() => setTimeout(() => setOpen(false), 150)}
+        onChange={(e) => setQ(e.target.value)}
+        className="w-full rounded-md border border-slate-300 bg-white px-2 py-1 text-xs"
+        aria-label="Assign approver"
+      />
+      {open && results.length > 0 && (
+        <ul className="absolute z-20 mt-1 max-h-48 w-full overflow-auto rounded-md border border-slate-200 bg-white text-xs shadow-lg">
+          {results.map((u) => (
+            <li key={u.id}>
+              <button
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => {
+                  onPick(u);
+                  setOpen(false);
+                }}
+                className="block w-full px-2 py-1.5 text-left hover:bg-brand-50"
+              >
+                <span className="font-medium text-slate-800">{u.name}</span> <span className="text-slate-400">{u.email}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Approvals: the agent suggests the roles; the deal owner assigns a person to
+ * each, and only that person can approve or reject. Decisions are recorded by
+ * the server (who and when come from the signed-in session).
+ */
+function ApprovalPanel({ dealId, approvals, adjusted }) {
+  const me = currentUser();
+  const isOwner = dealMeta(dealId)?.access === 'owner';
+  const [busy, setBusy] = useState(null);
+  const [error, setError] = useState(null);
   const approvedCount = approvals.filter((a) => a.status === 'approved').length;
-  const set = (i, patch) => onChange(approvals.map((a, j) => (j === i ? { ...a, ...patch } : a)));
-  const mark = (i, status) => set(i, { status, at: status === 'pending' ? null : new Date().toISOString() });
+
+  const act = async (key, fn) => {
+    setBusy(key);
+    setError(null);
+    try {
+      await fn();
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const assign = (i, user) =>
+    act(`assign-${i}`, () =>
+      setApprovers(
+        dealId,
+        approvals.map((a, j) => ({ role: a.role, assignee_id: j === i ? user.id : a.assigneeId, brief: a.brief ?? null }))
+      )
+    );
 
   const detail = (a) => {
-    const when = a.at ? new Date(a.at).toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' }) : '';
-    if (a.status === 'approved') return `Approved${a.by ? ` by ${a.by}` : ''}${when ? ` (${when})` : ''}`;
-    if (a.status === 'rejected') return `Rejected${a.by ? ` by ${a.by}` : ''}${when ? ` (${when})` : ''}`;
-    if (a.reopened) return 'Pending Review: reopened because the levers changed the numbers after approval';
-    return 'Pending Review';
+    const when = a.at ? new Date(a.at).toLocaleString(undefined, { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
+    if (a.status === 'approved') return `Approved by ${a.by || 'unknown'}${when ? ` (${when})` : ''}`;
+    if (a.status === 'rejected') return `Rejected by ${a.by || 'unknown'}${when ? ` (${when})` : ''}`;
+    if (a.reopened) return 'Pending review: reopened because the numbers changed after approval';
+    if (!a.assigneeId) return 'Not assigned yet';
+    return `Pending review by ${a.assignee}`;
   };
 
   return (
@@ -332,42 +437,44 @@ function ApprovalPanel({ approvals, onChange, adjusted }) {
           approve against the adjusted figures in Sections A, B and C.
         </p>
       )}
+      {error && <p className="mt-2 rounded-md bg-rose-50 px-3 py-2 text-xs text-rose-700">{error}</p>}
       <div className="mt-4 grid gap-4 md:grid-cols-3">
         {approvals.map((a, i) => {
           const [box, tone] = APPROVAL_TONE[a.status] ?? APPROVAL_TONE.pending;
+          const mine = Boolean(me && a.assigneeId === me.id && a.approvalId);
+          const why = mine ? '' : a.assigneeId ? `Only ${a.assignee} can decide this approval` : 'Assign an approver first';
           return (
-            <div key={i} className={`rounded-lg border p-4 ${box}`}>
+            <div key={a.role} className={`rounded-lg border p-4 ${box}`}>
               <div className="flex items-start gap-3">
                 <StatusIcon status={a.status} />
                 <div className="min-w-0 flex-1">
-                  <EditableText value={a.role} onChange={(role) => set(i, { role })} className="text-sm font-semibold text-slate-900" />
+                  <p className="text-sm font-semibold text-slate-900">{a.role}</p>
                   <p className={`text-sm ${tone}`}>{detail(a)}</p>
-                  <EditableText
-                    value={a.by}
-                    allowEmpty
-                    onChange={(by) => set(i, { by })}
-                    placeholder="+ Approver name"
-                    className="mt-1 text-xs text-slate-500"
-                  />
+                  {isOwner ? (
+                    <ApproverPicker value={a.assignee} onPick={(u) => assign(i, u)} />
+                  ) : (
+                    a.assignee && <p className="mt-1 text-xs text-slate-500">Approver: {a.assignee}</p>
+                  )}
                 </div>
               </div>
               <ApproverBrief brief={a.brief} />
               <div className="mt-3 flex flex-wrap gap-2 print:hidden">
-                {a.status !== 'approved' && (
-                  <button type="button" onClick={() => mark(i, 'approved')} className="rounded-md bg-emerald-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-emerald-700">
-                    Approve
+                {['approved', 'rejected'].map((decision) => (
+                  <button
+                    key={decision}
+                    type="button"
+                    disabled={!mine || busy !== null || a.status === decision}
+                    title={why || undefined}
+                    onClick={() => act(`${decision}-${i}`, () => decideApproval(dealId, a.approvalId, decision))}
+                    className={
+                      decision === 'approved'
+                        ? 'rounded-md bg-emerald-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-40'
+                        : 'rounded-md border border-rose-300 bg-white px-2.5 py-1 text-xs font-semibold text-rose-700 hover:bg-rose-50 disabled:cursor-not-allowed disabled:opacity-40'
+                    }
+                  >
+                    {decision === 'approved' ? 'Approve' : 'Reject'}
                   </button>
-                )}
-                {a.status !== 'rejected' && (
-                  <button type="button" onClick={() => mark(i, 'rejected')} className="rounded-md border border-rose-300 bg-white px-2.5 py-1 text-xs font-semibold text-rose-700 hover:bg-rose-50">
-                    Reject
-                  </button>
-                )}
-                {a.status !== 'pending' && (
-                  <button type="button" onClick={() => mark(i, 'pending')} className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-50">
-                    Reset
-                  </button>
-                )}
+                ))}
               </div>
             </div>
           );
@@ -421,6 +528,8 @@ function RunStatus({ dealId, hasRun, missing, failedNodes, generatedAt }) {
 }
 
 export default function SolutionSignOff() {
+  // Re-render when approvals are assigned or decided, or the deal is saved.
+  useDealStore();
   const { dealId } = useParams();
   const navigate = useNavigate();
   const { state } = useLocation();
@@ -488,7 +597,7 @@ export default function SolutionSignOff() {
   const downloadWorkbook = async () => {
     setWorkbookState({ busy: true });
     try {
-      const r = await downloadPricingWorkbook({ dealId, dealName, view, detail: signoffDetailFor(view, output) });
+      const r = await downloadPricingWorkbook({ dealId, dealName, view: shown, detail: signoffDetailFor(view, output) });
       setWorkbookState({
         note:
           r.mode === 'client-file'
@@ -504,8 +613,10 @@ export default function SolutionSignOff() {
   const missing = output ? missingSignoffKeys(output) : [];
   const detail = signoffDetailFor(view, output);
   const failedNodes = runInfo.failedNodes ?? [];
-  const pending = view.approvals.filter((a) => a.status !== 'approved');
-  const rejected = view.approvals.filter((a) => a.status === 'rejected');
+  const approvals = withServerApprovals(view.approvals, getApprovals(dealId));
+  const shown = { ...view, approvals };
+  const pending = approvals.filter((a) => a.status !== 'approved');
+  const rejected = approvals.filter((a) => a.status === 'rejected');
 
   // --- Storyboard generation: hand the approved package to the next agent.
   const { startRun, activeRun, bringToFront } = useRuns();
@@ -526,7 +637,7 @@ export default function SolutionSignOff() {
       return;
     }
 
-    const { approvedSolution, solutionPackage, storyboardBrief, slideDataPack, editedSections } = signoffForHandoff(view, output);
+    const { approvedSolution, solutionPackage, storyboardBrief, slideDataPack, editedSections } = signoffForHandoff(shown, output);
     const triage = current?.triage ?? null;
     const strategyView = current?.strategyView ?? (current?.strategy ? buildStrategyView(current.strategy) : null);
     const strategy = strategyView ? strategyForHandoff(strategyView, current.strategy, triage).strategy : null;
@@ -763,7 +874,7 @@ export default function SolutionSignOff() {
                 ? "GEP's prices, SLA answers and transition plan written into the client's own workbook, plus a summary sheet."
                 : 'Pricing, SLA, transition, staffing and commercials as a workbook.'}{' '}
               Dollar figures go here, not in the deck.
-              {pending.length > 0 && ` Marked DRAFT until all ${view.approvals.length} approvals are recorded.`}
+              {pending.length > 0 && ` Marked DRAFT until all ${approvals.length} approvals are recorded.`}
             </p>
             {workbookState?.note && <p className="mt-1 text-xs text-emerald-700">{workbookState.note}</p>}
             {workbookState?.error && <p className="mt-1 text-xs text-rose-700">{workbookState.error}</p>}
@@ -929,7 +1040,7 @@ export default function SolutionSignOff() {
         </DetailSection>
       )}
 
-      <ApprovalPanel approvals={view.approvals} onChange={update('approvals')} adjusted={Boolean(view.levers?.adjusted)} />
+      <ApprovalPanel dealId={dealId} approvals={approvals} adjusted={Boolean(view.levers?.adjusted)} />
 
       <div className="flex flex-col-reverse gap-3 border-t border-slate-200 pt-6 sm:flex-row sm:justify-end print:hidden">
         <button

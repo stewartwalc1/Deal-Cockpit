@@ -45,6 +45,7 @@ console.log(`Agent       : ${QISTUDIO_CONFIG.agents.triage || '(not set)'}`);
 console.log(`Base URL    : ${QISTUDIO_CONFIG.baseUrl}/${QISTUDIO_CONFIG.apiVersion}`);
 console.log(`Environment : ${QISTUDIO_CONFIG.environment}`);
 console.log(`BPC         : ${QISTUDIO_CONFIG.bpcConfigured ? 'set' : 'NOT SET'}`);
+console.log(`Token       : ${QISTUDIO_CONFIG.tokenSource}`);
 console.log(`Prompt      : ${prompt.slice(0, 80)}…\n`);
 
 const started = Date.now();

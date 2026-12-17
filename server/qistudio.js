@@ -1,9 +1,11 @@
 // Qi Studio / LEO agentic runtime proxy.
 //
 // The runtime token is a bearer credential and must never reach the browser,
-// so all calls go through here. Token resolution mirrors the model path:
+// so all calls go through here. Token resolution, first match wins:
 //
-//   local dev  -> QISTUDIO_RUNTIME_TOKEN in .env.local (server-side, no VITE_)
+//   manual     -> QISTUDIO_RUNTIME_TOKEN in .env.local (an override)
+//   automatic  -> client-credentials grant at QISTUDIO_TOKEN_URL with
+//                 QISTUDIO_CLIENT_ID / QISTUDIO_CLIENT_SECRET, cached in memory
 //   deployed   -> Key Vault secret named by QISTUDIO_TOKEN_SECRET_NAME,
 //                 read with the managed identity
 //
@@ -13,8 +15,6 @@ import { getSecret } from './credential.js';
 import { collectStructuredData, findMessages } from '../shared/orchestrationOutput.js';
 
 const BASE_URL = (process.env.QISTUDIO_BASE_URL ?? 'https://api-leouat.gep.com/leo-agentic-runtime-node-api').replace(/\/$/, '');
-const RUNTIME_TOKEN = process.env.QISTUDIO_RUNTIME_TOKEN ?? '';
-const TOKEN_SECRET_NAME = process.env.QISTUDIO_TOKEN_SECRET_NAME ?? '';
 
 // Path version differs per agent (the stream endpoint is v1; an earlier agent
 // showed v2 for invoke), so keep it configurable rather than hardcoded.
@@ -41,6 +41,126 @@ export const AGENTS = {
 };
 const DEFAULT_AGENT = 'triage';
 
+// --- Runtime token -----------------------------------------------------------
+
+const DEFAULT_LIFETIME_S = 30 * 60;
+
+/** The `exp` claim of a JWT, in seconds since the epoch, or null. */
+function jwtExpiry(token) {
+  const part = String(token).split('.')[1];
+  if (!part) return null;
+  try {
+    const claims = JSON.parse(Buffer.from(part.replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8'));
+    return Number.isFinite(claims.exp) ? claims.exp : null;
+  } catch {
+    return null;
+  }
+}
+
+const tokenError = (message, status = 502) => Object.assign(new Error(message), { status });
+
+/**
+ * Where the runtime token comes from, and a cached getter for it.
+ * Exposed as a factory so tests can supply their own env, fetch and clock.
+ *
+ * Errors never carry the response body, the client secret or a token.
+ */
+export function createTokenSource({ env = process.env, fetchImpl, now = () => Date.now(), readSecret = getSecret } = {}) {
+  const manual = env.QISTUDIO_RUNTIME_TOKEN ?? '';
+  const tokenUrl = env.QISTUDIO_TOKEN_URL ?? '';
+  const secretName = env.QISTUDIO_TOKEN_SECRET_NAME ?? '';
+  const mode = manual ? 'manual (.env)' : tokenUrl ? 'token endpoint' : secretName ? 'Key Vault' : 'none';
+
+  let cached = null; // { token, refreshAt }
+  let inflight = null;
+
+  async function fetchToken() {
+    const body = new URLSearchParams({
+      grant_type: 'client_credentials',
+      client_id: env.QISTUDIO_CLIENT_ID ?? '',
+      client_secret: env.QISTUDIO_CLIENT_SECRET ?? '',
+    });
+    if (env.QISTUDIO_TOKEN_SCOPE) body.set('scope', env.QISTUDIO_TOKEN_SCOPE);
+
+    let response;
+    try {
+      response = await (fetchImpl ?? globalThis.fetch)(tokenUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body,
+      });
+    } catch {
+      throw tokenError('Qi Studio token endpoint could not be reached. Check QISTUDIO_TOKEN_URL.');
+    }
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => {});
+      throw tokenError(`Qi Studio token endpoint returned ${response.status}. Check QISTUDIO_TOKEN_URL and the client credentials.`);
+    }
+    let json;
+    try {
+      json = await response.json();
+    } catch {
+      throw tokenError('Qi Studio token endpoint returned a response that was not JSON.');
+    }
+    const token = json?.access_token;
+    if (!token || typeof token !== 'string') throw tokenError('Qi Studio token endpoint returned no access_token.');
+
+    const issued = now();
+    const exp = jwtExpiry(token);
+    const lifetime = Number(json.expires_in) > 0 ? Number(json.expires_in) : exp ? exp - issued / 1000 : DEFAULT_LIFETIME_S;
+    // Refresh 5 minutes early; short-lived tokens at half their lifetime.
+    const early = lifetime > 600 ? 300 : lifetime / 2;
+    cached = { token, refreshAt: issued + Math.max(0, lifetime - early) * 1000 };
+    return token;
+  }
+
+  async function getToken() {
+    if (manual) return manual;
+    if (tokenUrl) {
+      if (cached && now() < cached.refreshAt) return cached.token;
+      // Concurrent callers share one request.
+      inflight ??= fetchToken().finally(() => {
+        inflight = null;
+      });
+      return inflight;
+    }
+    if (secretName) return readSecret(secretName);
+    throw tokenError(
+      'No Qi Studio runtime token. Set QISTUDIO_TOKEN_URL, QISTUDIO_CLIENT_ID and QISTUDIO_CLIENT_SECRET for an automatic token, ' +
+        'QISTUDIO_RUNTIME_TOKEN in .env.local for a manual one, or QISTUDIO_TOKEN_SECRET_NAME to read it from Key Vault.',
+      500
+    );
+  }
+
+  /** Drop the cached token (after a 401), so the next call fetches a new one. */
+  function invalidate() {
+    cached = null;
+  }
+
+  return { mode, getToken, invalidate };
+}
+
+const tokenSource = createTokenSource();
+
+/**
+ * POST with the runtime bearer token. When the token came from the endpoint
+ * and is rejected (401), the cached one is dropped and the request is retried
+ * once with a fresh token.
+ */
+export async function postWithToken(url, { headers = {}, body } = {}, source = tokenSource, fetchImpl) {
+  const send = async () =>
+    (fetchImpl ?? globalThis.fetch)(url, {
+      method: 'POST',
+      headers: { ...headers, Authorization: `Bearer ${await source.getToken()}` },
+      body,
+    });
+  const response = await send();
+  if (response.status !== 401 || source.mode !== 'token endpoint') return response;
+  await response.body?.cancel().catch(() => {});
+  source.invalidate();
+  return send();
+}
+
 export const QISTUDIO_CONFIG = {
   baseUrl: BASE_URL,
   apiVersion: API_VERSION,
@@ -49,6 +169,8 @@ export const QISTUDIO_CONFIG = {
   agents: AGENTS,
   // Stages with no agent id set yet.
   missingAgents: Object.keys(AGENTS).filter((name) => !AGENTS[name]),
+  // Where the runtime token comes from: 'manual (.env)' | 'token endpoint' | 'Key Vault' | 'none'.
+  tokenSource: tokenSource.mode,
 };
 
 /** Resolve a registry name to an agent id. Throws on an unknown name. */
@@ -66,15 +188,6 @@ export function resolveAgentId(name = DEFAULT_AGENT) {
     );
   }
   return id;
-}
-
-async function getRuntimeToken() {
-  if (RUNTIME_TOKEN) return RUNTIME_TOKEN;
-  if (TOKEN_SECRET_NAME) return getSecret(TOKEN_SECRET_NAME);
-  throw new Error(
-    'No Qi Studio runtime token. Set QISTUDIO_RUNTIME_TOKEN in .env.local for local work, ' +
-      'or QISTUDIO_TOKEN_SECRET_NAME to read it from Key Vault.'
-  );
 }
 
 function agentUrl(agentId, endpoint) {
@@ -97,14 +210,12 @@ function buildBody({ message, sessionId, eventCode, resume, includeIntermediateP
   };
 }
 
-function authHeaders(token) {
-  return { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
-}
-
 function failure(response, text, agentId) {
   const hint =
     response.status === 401
-      ? ' The runtime token was rejected - it may have expired. Copy a fresh one from Quantum Dev after publishing.'
+      ? tokenSource.mode === 'token endpoint'
+        ? ' The automatic token was rejected even after a refresh. Check QISTUDIO_TOKEN_URL and the client credentials.'
+        : ' The runtime token was rejected - it may have expired. Copy a fresh one from Quantum Dev after publishing.'
       : response.status === 404
         ? ` Agent "${agentId}" was not found at ${BASE_URL}/${API_VERSION}. Check QISTUDIO_API_VERSION.`
         : response.status === 400
@@ -122,11 +233,9 @@ function failure(response, text, agentId) {
  */
 export async function streamAgent(args) {
   const agentId = resolveAgentId(args.agent);
-  const token = await getRuntimeToken();
 
-  const response = await fetch(agentUrl(agentId, 'stream'), {
-    method: 'POST',
-    headers: { ...authHeaders(token), Accept: 'text/event-stream' },
+  const response = await postWithToken(agentUrl(agentId, 'stream'), {
+    headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
     body: JSON.stringify(buildBody(args)),
   });
 
@@ -256,11 +365,9 @@ export function extractStructuredOutput(event) {
  */
 export async function invokeAgent(args) {
   const agentId = resolveAgentId(args.agent);
-  const token = await getRuntimeToken();
 
-  const response = await fetch(agentUrl(agentId, 'invoke'), {
-    method: 'POST',
-    headers: authHeaders(token),
+  const response = await postWithToken(agentUrl(agentId, 'invoke'), {
+    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(buildBody(args)),
   });
 

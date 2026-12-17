@@ -17,7 +17,7 @@ export default function StageGate({ stage, children }) {
   if (!deal) {
     return (
       <Empty title="Deal not found">
-        This deal isn&apos;t in this browser session (deals are kept per tab until there is a backend). Go back to the{' '}
+        This deal doesn&apos;t exist, or you don&apos;t have access to it: only its owner and the approvers they assign can open it. Go back to the{' '}
         <Link to="/" className="font-semibold text-brand-700 underline">Deals Dashboard</Link>.
       </Empty>
     );

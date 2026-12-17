@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Outlet, useLocation } from 'react-router-dom';
 import Sidebar from './Sidebar.jsx';
 import Header from './Header.jsx';
+import SaveBanner from '../SaveBanner.jsx';
 
 export default function AppLayout() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -22,6 +23,7 @@ export default function AppLayout() {
       <div className="flex min-w-0 flex-1 flex-col">
         <div className="print:hidden">
           <Header onMenuClick={() => setSidebarOpen(true)} />
+          <SaveBanner />
         </div>
         <main ref={mainRef} className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8 print:overflow-visible print:p-0">
           <Outlet />

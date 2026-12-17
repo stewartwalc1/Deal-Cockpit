@@ -1,6 +1,8 @@
+import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { stageLabel } from '../data/deals.js';
-import { getDeals } from '../data/dealStore.js';
+import { dealMeta, getDeals, useDealStore } from '../data/dealStore.js';
+import { approvalsWaitingOnMe } from '../data/session.js';
 import { useRuns } from '../runs/RunsProvider.jsx';
 
 const stageColors = {
@@ -27,8 +29,25 @@ export default function DealsDashboard() {
   const { runs, bringToFront } = useRuns();
   const intakes = runs.filter((r) => r.kind === 'triage' && r.status === 'running');
 
-  // Deals created this session, newest first.
-  const deals = getDeals();
+  // Deals this user owns, or has been asked to approve.
+  useDealStore();
+  const all = getDeals();
+  const [tab, setTab] = useState('mine');
+  const [waiting, setWaiting] = useState(null);
+  useEffect(() => {
+    approvalsWaitingOnMe()
+      .then(setWaiting)
+      .catch(() => setWaiting([]));
+  }, [all.length]);
+
+  const owned = all.filter((d) => dealMeta(d.id)?.access !== 'assignee');
+  const shared = all.filter((d) => dealMeta(d.id)?.access === 'assignee');
+  const deals = tab === 'shared' ? shared : tab === 'mine' ? owned : [];
+  const tabs = [
+    ['mine', 'My deals', owned.length],
+    ['waiting', 'Waiting on me', waiting?.length ?? 0],
+    ['shared', 'Shared with me', shared.length],
+  ];
 
   return (
     <div className="mx-auto max-w-6xl">
@@ -66,7 +85,62 @@ export default function DealsDashboard() {
         </ul>
       )}
 
-      {deals.length === 0 && intakes.length === 0 && (
+      <div className="mt-6 flex gap-1 border-b border-slate-200" role="tablist">
+        {tabs.map(([key, label, n]) => (
+          <button
+            key={key}
+            type="button"
+            role="tab"
+            aria-selected={tab === key}
+            onClick={() => setTab(key)}
+            className={`-mb-px border-b-2 px-4 py-2 text-sm font-semibold ${
+              tab === key ? 'border-brand-600 text-brand-800' : 'border-transparent text-slate-500 hover:text-slate-800'
+            }`}
+          >
+            {label}
+            <span className={`ml-2 rounded-full px-2 py-0.5 text-xs ${tab === key ? 'bg-brand-100 text-brand-800' : 'bg-slate-100 text-slate-600'}`}>{n}</span>
+          </button>
+        ))}
+      </div>
+
+      {tab === 'waiting' && (
+        <div className="mt-6">
+          {waiting === null ? (
+            <p className="text-sm text-slate-400">Loading…</p>
+          ) : waiting.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-slate-300 bg-white px-6 py-10 text-center text-sm text-slate-500">
+              Nothing is waiting on you.
+            </div>
+          ) : (
+            <ul className="space-y-2">
+              {waiting.map((a) => (
+                <li key={a.id}>
+                  <Link
+                    to={`/deal/${a.deal_id}/signoff`}
+                    className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-sm hover:border-brand-400"
+                  >
+                    <span className="min-w-0">
+                      <span className="block truncate font-semibold text-slate-900">{a.deal_name ?? a.deal_client}</span>
+                      <span className="block text-sm text-slate-600">{a.role}</span>
+                    </span>
+                    <span className="shrink-0 rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-semibold text-amber-800">
+                      {a.reopened ? 'Reopened · review again' : 'Awaiting your decision'}
+                    </span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+
+      {tab === 'shared' && shared.length === 0 && (
+        <div className="mt-6 rounded-xl border border-dashed border-slate-300 bg-white px-6 py-10 text-center text-sm text-slate-500">
+          No deals have been shared with you. Deals appear here when their owner makes you an approver.
+        </div>
+      )}
+
+      {tab === 'mine' && deals.length === 0 && intakes.length === 0 && (
         <div className="mt-6 rounded-xl border border-dashed border-slate-300 bg-white px-6 py-12 text-center">
           <p className="font-semibold text-slate-800">No deals yet</p>
           <p className="mt-1 text-sm text-slate-500">
